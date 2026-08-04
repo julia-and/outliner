@@ -50,10 +50,49 @@
   background: var(--bg-hover);
 }
 
+.formatBtn:disabled,
+.fontBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.formatBtn:disabled:hover {
+  background: none;
+}
+
+.codeGlyph {
+  font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+  font-size: 11px;
+}
+
 .active {
   background: var(--active-bg);
   border-color: var(--resizer-active);
   color: var(--active-text);
+}
+
+.fontGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.fontBtn {
+  border: 1px solid var(--border);
+  background: none;
+  border-radius: 4px;
+  padding: 5px 8px;
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fontBtn:hover:not(:disabled) {
+  background: var(--bg-hover);
 }
 
 .clearBtn {

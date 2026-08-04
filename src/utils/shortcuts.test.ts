@@ -6,6 +6,7 @@ import {
   setBinding,
   resetBinding,
   formatBinding,
+  modesOf,
   SHORTCUT_DEFS,
 } from "./shortcuts"
 import type { KeyBinding } from "./shortcuts"
@@ -25,7 +26,12 @@ beforeEach(() => {
 
 function makeEvent(
   key: string,
-  opts: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean } = {},
+  opts: {
+    metaKey?: boolean
+    ctrlKey?: boolean
+    shiftKey?: boolean
+    altKey?: boolean
+  } = {},
 ): KeyboardEvent {
   return {
     key,
@@ -63,19 +69,27 @@ describe("matchesBinding", () => {
 
   it("matches shift modifier", () => {
     const binding: KeyBinding = { key: "Enter", shift: true }
-    expect(matchesBinding(makeEvent("Enter", { shiftKey: true }), binding)).toBe(true)
-    expect(matchesBinding(makeEvent("Enter", { shiftKey: false }), binding)).toBe(false)
+    expect(
+      matchesBinding(makeEvent("Enter", { shiftKey: true }), binding),
+    ).toBe(true)
+    expect(
+      matchesBinding(makeEvent("Enter", { shiftKey: false }), binding),
+    ).toBe(false)
   })
 
   it("fails when event has shift but binding does not", () => {
     const binding: KeyBinding = { key: "Enter" }
-    expect(matchesBinding(makeEvent("Enter", { shiftKey: true }), binding)).toBe(false)
+    expect(
+      matchesBinding(makeEvent("Enter", { shiftKey: true }), binding),
+    ).toBe(false)
   })
 
   it("matches alt modifier", () => {
     const binding: KeyBinding = { key: "x", alt: true }
     expect(matchesBinding(makeEvent("x", { altKey: true }), binding)).toBe(true)
-    expect(matchesBinding(makeEvent("x", { altKey: false }), binding)).toBe(false)
+    expect(matchesBinding(makeEvent("x", { altKey: false }), binding)).toBe(
+      false,
+    )
   })
 
   it("matches combined modifiers", () => {
@@ -84,7 +98,12 @@ describe("matchesBinding", () => {
     const _event = makeEvent("z", { ctrlKey: true, shiftKey: true })
     // Result depends on isMac constant — just verify the function doesn't throw
     // and that wrong keys definitely fail
-    expect(matchesBinding(makeEvent("x", { ctrlKey: true, shiftKey: true }), binding)).toBe(false)
+    expect(
+      matchesBinding(
+        makeEvent("x", { ctrlKey: true, shiftKey: true }),
+        binding,
+      ),
+    ).toBe(false)
   })
 
   it("key match is case-sensitive", () => {
@@ -143,7 +162,9 @@ describe("findConflict", () => {
       "node.redo": { key: "z", cmd: true, shift: true },
     }
     // Same key+cmd but no shift — no conflict
-    expect(findConflict("node.undo", { key: "z", cmd: true }, bindings)).toBeNull()
+    expect(
+      findConflict("node.undo", { key: "z", cmd: true }, bindings),
+    ).toBeNull()
   })
 
   it("treats undefined and false as equivalent for modifiers", () => {
@@ -160,6 +181,77 @@ describe("findConflict", () => {
     // ArrowUp is nav.up; trying to assign ArrowUp to nav.down should conflict
     const conflict = findConflict("nav.down", { key: "ArrowUp" }, bindings)
     expect(conflict).toBe("nav.up")
+  })
+
+  it("a dual-mode format shortcut conflicts with a nav-only shortcut", () => {
+    const bindings: Record<string, KeyBinding> = {
+      "nav.focus-editor": { key: "e" },
+    }
+    expect(findConflict("format.bold", { key: "e" }, bindings)).toBe(
+      "nav.focus-editor",
+    )
+  })
+
+  it("a dual-mode format shortcut conflicts with an insert-only shortcut", () => {
+    const proposed: KeyBinding = { key: "d", cmd: true, shift: true }
+    const bindings: Record<string, KeyBinding> = { "insert.date": proposed }
+    expect(findConflict("format.bold", proposed, bindings)).toBe("insert.date")
+  })
+
+  it("an insert-only shortcut conflicts with a format shortcut", () => {
+    // format.code defaults to Cmd+E and now also dispatches in insert mode
+    const bindings = getBindings()
+    expect(findConflict("insert.date", { key: "e", cmd: true }, bindings)).toBe(
+      "format.code",
+    )
+  })
+
+  it("the shipped defaults contain no conflicts", () => {
+    const bindings = getBindings()
+    for (const def of SHORTCUT_DEFS) {
+      expect([
+        def.id,
+        findConflict(def.id, def.defaultBinding, bindings),
+      ]).toEqual([def.id, null])
+    }
+  })
+
+  it("unknown ids share no mode and therefore never conflict", () => {
+    const bindings: Record<string, KeyBinding> = { "made.up": { key: "q" } }
+    expect(findConflict("also.made.up", { key: "q" }, bindings)).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// modesOf
+// ---------------------------------------------------------------------------
+
+describe("modesOf", () => {
+  it("classifies nav-only and insert-only ids", () => {
+    expect(modesOf("nav.up")).toEqual(["nav"])
+    expect(modesOf("insert.confirm")).toEqual(["insert"])
+  })
+
+  it("reports every format shortcut in both modes", () => {
+    const ids = [
+      "format.bold",
+      "format.italic",
+      "format.strikethrough",
+      "format.code",
+    ]
+    for (const id of ids) {
+      expect([id, modesOf(id)]).toEqual([id, ["nav", "insert"]])
+    }
+  })
+
+  it("returns no modes for an unknown id", () => {
+    expect(modesOf("nope")).toEqual([])
+  })
+
+  it("every shipped shortcut is dispatched in at least one mode", () => {
+    for (const def of SHORTCUT_DEFS) {
+      expect([def.id, modesOf(def.id).length > 0]).toEqual([def.id, true])
+    }
   })
 })
 
@@ -256,7 +348,12 @@ describe("formatBinding", () => {
   })
 
   it("formats multi-key binding with all modifiers", () => {
-    const result = formatBinding({ key: "z", cmd: true, shift: true, alt: true })
+    const result = formatBinding({
+      key: "z",
+      cmd: true,
+      shift: true,
+      alt: true,
+    })
     // Should contain the key symbol
     expect(result).toContain("Z")
     // Should have multiple parts

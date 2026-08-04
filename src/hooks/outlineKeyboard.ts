@@ -10,15 +10,25 @@ import {
   outdentNode,
   updateTitle,
   updateStyle,
+  setTitleAndMarks,
 } from "../store"
 import { getBindings, matchesBinding, KeyBinding } from "../utils/shortcuts"
 import { currentDateString, currentTimeString } from "../utils/dateTime"
-import { NodeYRecord, OutletNode } from "../types"
+import { NodeYRecord, OutletNode, MarkAttributes, TitleMark } from "../types"
+import { applyMark, queryRange } from "../titleMarks"
+import { getTitleSelection, clearPendingTitleEdit } from "../titleSelection"
 import {
   buildClipboardPayload,
   payloadToHtml,
   payloadToPlainText,
 } from "../utils/clipboard"
+
+// What insert mode was entered on. Marks travel with the title: restoring the
+// text alone would leave the previous run's marks pointing into it.
+export interface OriginalTitleSnapshot {
+  title: string
+  marks: TitleMark[] | undefined
+}
 
 export interface OutlineKeyContext {
   e: React.KeyboardEvent | KeyboardEvent
@@ -34,7 +44,11 @@ export interface OutlineKeyContext {
   focusEditor?: () => void
   getTemplateContent?: (id: string) => string | undefined
   // Carries the title-on-entry into insert mode; insert.cancel restores it.
-  originalTitleRef: { current: string | null }
+  originalTitleRef: { current: OriginalTitleSnapshot | null }
+  // Closes the undo manager's current capture group. The UndoManager merges
+  // by elapsed time only (captureTimeout 500), so without this a format lands
+  // in the same undo step as whatever the user typed a moment earlier.
+  stopCapturing?: () => void
 }
 
 type Handler = (ctx: OutlineKeyContext) => void
@@ -80,16 +94,53 @@ function copyCurrentSubtreeToClipboard(ctx: OutlineKeyContext): void {
     })
 }
 
-function toggleFormat(
-  ctx: OutlineKeyContext,
-  styleKey: "bold" | "italic" | "strikethrough",
-): void {
+// Keys a format shortcut can toggle. Only `code` has no row-level equivalent.
+type FormatKey = "bold" | "italic" | "strikethrough" | "code"
+type RowStyleKey = "bold" | "italic" | "strikethrough"
+
+function isRowStyleKey(key: FormatKey): key is RowStyleKey {
+  return key !== "code"
+}
+
+/**
+ * The rule: a live selection with a real range formats that range as a
+ * TitleMark; anything else formats the row as a NodeStyle, exactly as before.
+ *
+ * The selection comes from the module-level ref in titleSelection.ts, which is
+ * guarded on both node id and title — a remote record arriving between the
+ * selection and the keypress would otherwise land the mark on different words,
+ * in range, with no clamp and no warning.
+ */
+function toggleFormat(ctx: OutlineKeyContext, key: FormatKey): void {
   if (!ctx.activeId) return
   const record = ctx.nodeMap.get(ctx.activeId)
   if (!record) return
-  updateStyle(ctx.doc, ctx.activeId, {
-    [styleKey]: !record.style?.[styleKey],
-  })
+
+  const rowOn = isRowStyleKey(key) && record.style?.[key] === true
+  const selection = getTitleSelection(ctx.activeId, record.title)
+
+  if (selection && selection.from !== selection.to) {
+    const from = Math.min(selection.from, selection.to)
+    const to = Math.max(selection.from, selection.to)
+    const current = queryRange(record.titleMarks, from, to)[key]
+    // Effective state is the mark when it says something, else the row style.
+    const effective = current === undefined ? rowOn : current
+    // Turning off over a bold row needs an explicit `false` override;
+    // otherwise dropping the attribute is enough.
+    const next = effective ? (rowOn ? false : undefined) : true
+    const patch: Partial<MarkAttributes> = { [key]: next }
+    const marks = applyMark(record.titleMarks, from, to, patch)
+    ctx.stopCapturing?.()
+    setTitleAndMarks(ctx.doc, ctx.activeId, record.title, marks)
+    // Insert mode renders a plain <input>; without this the user gets no
+    // feedback at all that the mark landed.
+    ctx.setMode("nav")
+    return
+  }
+
+  // No range. `code` exists only as a mark, so there is nothing to toggle.
+  if (!isRowStyleKey(key)) return
+  updateStyle(ctx.doc, ctx.activeId, { [key]: !rowOn })
 }
 
 function insertDateText(ctx: OutlineKeyContext, text: string): void {
@@ -99,13 +150,29 @@ function insertDateText(ctx: OutlineKeyContext, text: string): void {
   const start = input.selectionStart ?? input.value.length
   const end = input.selectionEnd ?? input.value.length
   const newValue = input.value.slice(0, start) + text + input.value.slice(end)
-  updateTitle(ctx.doc, ctx.activeId, newValue)
+  // This is the one write path that already knows exactly what it replaced,
+  // so hand remapMarks the real range instead of making it diff for it.
+  updateTitle(ctx.doc, ctx.activeId, newValue, {
+    from: start,
+    to: end,
+    insertedLength: text.length,
+  })
   requestAnimationFrame(() =>
     input.setSelectionRange(start + text.length, start + text.length),
   )
 }
 
 // --- Handler maps ---
+
+// Registered in BOTH maps. dispatchOutlineKey returns after INSERT_HANDLERS
+// when the mode is insert, so a nav-only registration could never fire while
+// the user was typing — which is the only time a title selection exists.
+const FORMAT_HANDLERS: Record<string, Handler> = {
+  "format.bold": (ctx) => toggleFormat(ctx, "bold"),
+  "format.italic": (ctx) => toggleFormat(ctx, "italic"),
+  "format.strikethrough": (ctx) => toggleFormat(ctx, "strikethrough"),
+  "format.code": (ctx) => toggleFormat(ctx, "code"),
+}
 
 const NAV_HANDLERS: Record<string, Handler> = {
   "nav.up": ({ idx, nodes, setActive }) => {
@@ -167,8 +234,7 @@ const NAV_HANDLERS: Record<string, Handler> = {
     if (!activeId) return
     const parent = nodeMap.get(activeId)
     const templateId = parent?.data?.defaultChildTemplateId as
-      | string
-      | undefined
+      string | undefined
     const templateContent = templateId
       ? getTemplateContent?.(templateId)
       : undefined
@@ -208,16 +274,21 @@ const NAV_HANDLERS: Record<string, Handler> = {
   "node.undo": ({ undo }) => undo(),
   "node.redo": ({ redo }) => redo(),
 
-  "format.bold": (ctx) => toggleFormat(ctx, "bold"),
-  "format.italic": (ctx) => toggleFormat(ctx, "italic"),
-  "format.strikethrough": (ctx) => toggleFormat(ctx, "strikethrough"),
+  ...FORMAT_HANDLERS,
 }
 
 const INSERT_HANDLERS: Record<string, Handler> = {
-  "insert.confirm": ({ setMode }) => setMode("nav"),
+  "insert.confirm": ({ setMode }) => {
+    clearPendingTitleEdit()
+    setMode("nav")
+  },
   "insert.cancel": ({ activeId, doc, originalTitleRef, setMode }) => {
-    if (activeId && originalTitleRef.current !== null) {
-      updateTitle(doc, activeId, originalTitleRef.current)
+    const original = originalTitleRef.current
+    if (activeId && original) {
+      // setTitleAndMarks, never updateTitle: updateTitle remaps the stored
+      // marks onto the restored text, which is precisely wrong for a restore.
+      clearPendingTitleEdit()
+      setTitleAndMarks(doc, activeId, original.title, original.marks)
     }
     setMode("nav")
   },
@@ -225,6 +296,7 @@ const INSERT_HANDLERS: Record<string, Handler> = {
   "insert.time": (ctx) => insertDateText(ctx, currentTimeString()),
   "insert.datetime": (ctx) =>
     insertDateText(ctx, `${currentDateString()} ${currentTimeString()}`),
+  ...FORMAT_HANDLERS,
 }
 
 function tryDispatch(

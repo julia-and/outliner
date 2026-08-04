@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi, afterEach } from "vitest"
 import * as Y from "yjs"
 import { dispatchOutlineKey, OutlineKeyContext } from "./outlineKeyboard"
 import { OutletNode, NodeYRecord } from "../types"
+import { clearTitleSelection, setTitleSelection } from "../titleSelection"
 
 function makeKeyEvent(
   key: string,
@@ -110,5 +111,77 @@ describe("dispatchOutlineKey — nav mode", () => {
     )
 
     expect(map.get("b")?.parentId).toBe("a")
+  })
+})
+
+// The format shortcuts are the only consumer of the title selection that can
+// fire from either mode, which makes them the place to pin its lifetime: a
+// range only exists while the field it was made in is on screen.
+describe("dispatchOutlineKey — format over a title selection", () => {
+  // Module-level state: leaking it would change what a later test formats.
+  afterEach(() => clearTitleSelection())
+
+  const makeDoc = () => {
+    const doc = new Y.Doc()
+    const map = doc.getMap<NodeYRecord>("nodes")
+    map.set("a", {
+      parentId: null,
+      title: "hello world",
+      order: 0,
+      collapsed: false,
+      style: {},
+      data: {},
+    })
+    return { doc, map }
+  }
+
+  const selectIn = (input: HTMLInputElement, from: number, to: number) => {
+    input.value = "hello world"
+    input.setSelectionRange(from, to)
+    setTitleSelection({ nodeId: "a", from, to, title: input.value }, input)
+  }
+
+  const bold = (doc: Y.Doc, map: Y.Map<NodeYRecord>) =>
+    dispatchOutlineKey(
+      makeCtx({
+        // Both modifiers: the binding reads metaKey on a Mac and ctrlKey
+        // elsewhere, and jsdom reports neither platform reliably.
+        e: makeKeyEvent("b", { metaKey: true, ctrlKey: true }),
+        doc,
+        nodes: [makeOutletNode("a", { title: "hello world" })],
+        nodeMap: new Map([["a", map.get("a")!]]),
+        activeId: "a",
+        idx: 0,
+      }),
+      "insert",
+    )
+
+  it("marks the range while the input is on screen", () => {
+    const { doc, map } = makeDoc()
+    const input = document.createElement("input")
+    document.body.appendChild(input)
+    selectIn(input, 0, 5)
+
+    bold(doc, map)
+
+    expect(map.get("a")?.titleMarks).toEqual([{ from: 0, to: 5, bold: true }])
+    expect(map.get("a")?.style?.bold).toBeUndefined()
+    input.remove()
+  })
+
+  it("falls back to the row style once the input is gone", () => {
+    // Leaving insert mode unmounts the input, so the range refers to
+    // characters nobody can see any more. Formatting it would silently do
+    // nothing visible and make row-level bold unreachable on that row.
+    const { doc, map } = makeDoc()
+    const input = document.createElement("input")
+    document.body.appendChild(input)
+    selectIn(input, 0, 5)
+    input.remove()
+
+    bold(doc, map)
+
+    expect(map.get("a")?.titleMarks).toBeUndefined()
+    expect(map.get("a")?.style?.bold).toBe(true)
   })
 })

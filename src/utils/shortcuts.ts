@@ -24,6 +24,10 @@ export interface ShortcutDef {
   remappable?: boolean
 }
 
+// Column-aligned on purpose: this table is read down the `key` column far more
+// often than it is edited, and letting prettier expand each entry to five lines
+// makes that impossible. Same reason for the id sets below.
+// prettier-ignore
 export const SHORTCUT_DEFS: ShortcutDef[] = [
   // Navigation
   { id: "nav.up",           label: msg`Move up`,           group: "Navigation", defaultBinding: { key: "ArrowUp" } },
@@ -64,13 +68,21 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
   { id: "insert.datetime", label: msg`Insert date+time`, group: "Editing", defaultBinding: { key: ";", cmd: true, shift: true } },
   { id: "node.undo", label: msg`Undo`, group: "Editing", defaultBinding: { key: "z", cmd: true } },
   { id: "node.redo", label: msg`Redo`, group: "Editing", defaultBinding: { key: "z", cmd: true, shift: true } },
-  // Formatting (nav mode; Shift extends to descendants where the base binding has no shift)
+  // Formatting (both modes: a live title selection formats the range, no
+  // selection formats the row; Shift extends to descendants where the base
+  // binding has no shift)
   { id: "format.bold",          label: msg`Bold`,          group: "Formatting", defaultBinding: { key: "b", cmd: true } },
   { id: "format.italic",        label: msg`Italic`,        group: "Formatting", defaultBinding: { key: "i", cmd: true } },
   { id: "format.strikethrough", label: msg`Strikethrough`, group: "Formatting", defaultBinding: { key: "s", cmd: true, shift: true } },
+  { id: "format.code",          label: msg`Code`,          group: "Formatting", defaultBinding: { key: "e", cmd: true } },
 ]
 
-// Shortcuts that only apply in nav mode (for conflict detection)
+// Which modes a shortcut is dispatched in (for conflict detection). The
+// formatting ids appear in both sets because they are registered in
+// NAV_HANDLERS *and* INSERT_HANDLERS — a rebind must clash with neither.
+// prettier-ignore
+const FORMAT_IDS = ["format.bold", "format.italic", "format.strikethrough", "format.code"]
+// prettier-ignore
 const NAV_IDS = new Set([
   "nav.up", "nav.down", "nav.expand", "nav.collapse", "nav.focus-editor",
   "node.indent", "node.outdent", "node.move-up", "node.move-down",
@@ -78,14 +90,22 @@ const NAV_IDS = new Set([
   "node.edit", "node.delete",
   "node.copy", "node.cut", "node.paste",
   "node.undo", "node.redo",
-  "format.bold", "format.italic", "format.strikethrough",
+  ...FORMAT_IDS,
 ])
-const INSERT_IDS = new Set(["insert.confirm", "insert.cancel", "insert.date", "insert.time", "insert.datetime"])
+// prettier-ignore
+const INSERT_IDS = new Set([
+  "insert.confirm", "insert.cancel", "insert.date", "insert.time", "insert.datetime",
+  ...FORMAT_IDS,
+])
 
-function modeOf(id: string): "nav" | "insert" | null {
-  if (NAV_IDS.has(id)) return "nav"
-  if (INSERT_IDS.has(id)) return "insert"
-  return null
+export type ShortcutMode = "nav" | "insert"
+
+/** Every mode `id` is dispatched in. Empty for an id we don't know. */
+export function modesOf(id: string): ShortcutMode[] {
+  const modes: ShortcutMode[] = []
+  if (NAV_IDS.has(id)) modes.push("nav")
+  if (INSERT_IDS.has(id)) modes.push("insert")
+  return modes
 }
 
 const STORAGE_KEY = "ol-shortcuts"
@@ -139,10 +159,11 @@ export function findConflict(
   newBinding: KeyBinding,
   bindings: Record<string, KeyBinding>,
 ): string | null {
-  const proposingMode = modeOf(proposingId)
+  const proposingModes = modesOf(proposingId)
   for (const [id, binding] of Object.entries(bindings)) {
     if (id === proposingId) continue
-    if (modeOf(id) !== proposingMode) continue
+    // Two shortcuts only conflict if they can both fire in the same mode.
+    if (!modesOf(id).some((m) => proposingModes.includes(m))) continue
     if (
       binding.key === newBinding.key &&
       !!binding.cmd === !!newBinding.cmd &&

@@ -1,18 +1,38 @@
+import type { MouseEvent } from "react"
 import { t } from "@lingui/core/macro"
 import { Trans } from "@lingui/react/macro"
+import { useLingui } from "@lingui/react"
 import classNames from "classnames"
-import { NodeStyle } from "../types"
+import { MarkAttributes, NodeStyle } from "../types"
 import { TemplateRow } from "../store"
 import { colorLabel, COLOR_PALETTE, PRESETS } from "../utils/palette"
+import {
+  FONT_FAMILY_KEYS,
+  FONT_FAMILY_LABELS,
+  FontFamilyKey,
+  fontStack,
+} from "../utils/fonts"
 import styles from "./FormatPanel.module.css"
+
+export type ToggleKey = "bold" | "italic" | "strikethrough" | "code"
 
 interface FormatPanelProps {
   nodeStyle: NodeStyle
   hasChildren: boolean
-  onToggle: (key: "bold" | "italic" | "strikethrough", recursive: boolean) => void
+  /**
+   * Merged attributes of the live title selection, or `undefined` when there
+   * is no range. Presence is what tells the panel which layer it is editing:
+   * with a range the actions write a TitleMark, without one they write the
+   * row's NodeStyle. `{}` therefore means "a range is selected and it carries
+   * no formatting" — very different from `undefined`.
+   */
+  selectionAttributes?: MarkAttributes
+  onToggle: (key: ToggleKey, recursive: boolean) => void
   onClearFormat: (recursive: boolean) => void
   onSetColor: (color: string | undefined, recursive: boolean) => void
   onSetBackground: (color: string | undefined, recursive: boolean) => void
+  /** Range-only: NodeStyle has no font family, so this needs a selection. */
+  onSetFontFamily: (key: FontFamilyKey | undefined) => void
   onApplyPreset: (
     preset: { color: string; backgroundColor: string },
     recursive: boolean,
@@ -23,47 +43,99 @@ interface FormatPanelProps {
   onSetDefaultChildTemplate?: (id: string | null) => void
 }
 
+// Keeps the click from moving focus out of the title input, which would drop
+// the DOM selection the marks are applied to. It goes on the buttons one by
+// one and never on the panel: on the container it would also swallow the
+// mousedown that opens the template <select>.
+const keepFocus = (e: MouseEvent) => e.preventDefault()
+
 export const FormatPanel = ({
   nodeStyle,
   hasChildren,
+  selectionAttributes,
   onToggle,
   onClearFormat,
   onSetColor,
   onSetBackground,
+  onSetFontFamily,
   onApplyPreset,
   onCopyMarkdown,
   templates,
   defaultChildTemplateId,
   onSetDefaultChildTemplate,
 }: FormatPanelProps) => {
+  const { i18n } = useLingui()
+  const hasSelection = selectionAttributes !== undefined
+  // What the buttons report: the selection's own attributes when a range is
+  // live, the row style otherwise. NodeStyle carries no `code`/`fontFamily`,
+  // so those read as undefined without a selection — which is correct, they
+  // are range-only actions.
+  const active: MarkAttributes = selectionAttributes ?? nodeStyle
+
+  const toggleTitle = hasSelection
+    ? t`Click to apply to the selected text`
+    : t`Click to toggle (Shift+click to apply to children)`
+  const rangeOnlyTitle = t`Select text in the title first`
+
   return (
     <div className={styles.panel}>
       <div className={styles.section}>
-        <div className={styles.sectionLabel}><Trans>Text Format</Trans></div>
+        <div className={styles.sectionLabel}>
+          <Trans>Text Format</Trans>
+        </div>
         <div className={styles.formatRow}>
           <button
-            className={classNames(styles.formatBtn, nodeStyle.bold && styles.active)}
+            className={classNames(
+              styles.formatBtn,
+              active.bold && styles.active,
+            )}
+            onMouseDown={keepFocus}
             onClick={(e) => onToggle("bold", e.shiftKey)}
-            title={t`Click to toggle (Shift+click to apply to children)`}
+            aria-label={t`Bold`}
+            title={toggleTitle}
           >
             <strong>B</strong>
           </button>
           <button
-            className={classNames(styles.formatBtn, nodeStyle.italic && styles.active)}
+            className={classNames(
+              styles.formatBtn,
+              active.italic && styles.active,
+            )}
+            onMouseDown={keepFocus}
             onClick={(e) => onToggle("italic", e.shiftKey)}
-            title={t`Click to toggle (Shift+click to apply to children)`}
+            aria-label={t`Italic`}
+            title={toggleTitle}
           >
             <em>I</em>
           </button>
           <button
-            className={classNames(styles.formatBtn, nodeStyle.strikethrough && styles.active)}
+            className={classNames(
+              styles.formatBtn,
+              active.strikethrough && styles.active,
+            )}
+            onMouseDown={keepFocus}
             onClick={(e) => onToggle("strikethrough", e.shiftKey)}
-            title={t`Click to toggle (Shift+click to apply to children)`}
+            aria-label={t`Strikethrough`}
+            title={toggleTitle}
           >
             <span style={{ textDecoration: "line-through" }}>S</span>
           </button>
           <button
+            className={classNames(
+              styles.formatBtn,
+              active.code && styles.active,
+            )}
+            onMouseDown={keepFocus}
+            onClick={(e) => onToggle("code", e.shiftKey)}
+            disabled={!hasSelection}
+            aria-label={t`Inline code`}
+            title={hasSelection ? toggleTitle : rangeOnlyTitle}
+          >
+            <code className={styles.codeGlyph}>{"</>"}</code>
+          </button>
+          <button
             className={styles.clearBtn}
+            onMouseDown={keepFocus}
             onClick={(e) => onClearFormat(e.shiftKey)}
           >
             <Trans>Clear all</Trans>
@@ -74,19 +146,22 @@ export const FormatPanel = ({
       <div className={styles.divider} />
 
       <div className={styles.section}>
-        <div className={styles.sectionLabel}><Trans>Text Color</Trans></div>
+        <div className={styles.sectionLabel}>
+          <Trans>Text Color</Trans>
+        </div>
         <div className={styles.swatchRow}>
           {COLOR_PALETTE.map((color) => (
             <button
               key={color}
               className={classNames(
                 styles.swatch,
-                nodeStyle.color === color && styles.swatchSelected,
+                active.color === color && styles.swatchSelected,
               )}
               style={{ background: color }}
+              onMouseDown={keepFocus}
               onClick={(e) =>
                 onSetColor(
-                  nodeStyle.color === color ? undefined : color,
+                  active.color === color ? undefined : color,
                   e.shiftKey,
                 )
               }
@@ -100,19 +175,22 @@ export const FormatPanel = ({
       <div className={styles.divider} />
 
       <div className={styles.section}>
-        <div className={styles.sectionLabel}><Trans>Background Color</Trans></div>
+        <div className={styles.sectionLabel}>
+          <Trans>Background Color</Trans>
+        </div>
         <div className={styles.swatchRow}>
           {COLOR_PALETTE.map((color) => (
             <button
               key={color}
               className={classNames(
                 styles.swatch,
-                nodeStyle.backgroundColor === color && styles.swatchSelected,
+                active.backgroundColor === color && styles.swatchSelected,
               )}
               style={{ background: color }}
+              onMouseDown={keepFocus}
               onClick={(e) =>
                 onSetBackground(
-                  nodeStyle.backgroundColor === color ? undefined : color,
+                  active.backgroundColor === color ? undefined : color,
                   e.shiftKey,
                 )
               }
@@ -126,7 +204,40 @@ export const FormatPanel = ({
       <div className={styles.divider} />
 
       <div className={styles.section}>
-        <div className={styles.sectionLabel}><Trans>Presets</Trans></div>
+        <div className={styles.sectionLabel}>
+          <Trans>Font</Trans>
+        </div>
+        <div className={styles.fontGrid}>
+          {FONT_FAMILY_KEYS.map((key) => {
+            const label = i18n._(FONT_FAMILY_LABELS[key])
+            return (
+              <button
+                key={key}
+                className={classNames(
+                  styles.fontBtn,
+                  active.fontFamily === key && styles.active,
+                )}
+                style={{ fontFamily: fontStack(key) }}
+                onMouseDown={keepFocus}
+                onClick={() =>
+                  onSetFontFamily(active.fontFamily === key ? undefined : key)
+                }
+                disabled={!hasSelection}
+                title={hasSelection ? label : rangeOnlyTitle}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className={styles.divider} />
+
+      <div className={styles.section}>
+        <div className={styles.sectionLabel}>
+          <Trans>Presets</Trans>
+        </div>
         <div className={styles.presetGrid}>
           {PRESETS.map((preset) => (
             <button
@@ -136,6 +247,7 @@ export const FormatPanel = ({
                 color: preset.color,
                 backgroundColor: preset.backgroundColor,
               }}
+              onMouseDown={keepFocus}
               onClick={(e) => onApplyPreset(preset, e.shiftKey)}
             >
               {preset.label}
@@ -148,7 +260,9 @@ export const FormatPanel = ({
         <>
           <div className={styles.divider} />
           <div className={styles.section}>
-            <div className={styles.sectionLabel}><Trans>Default child template</Trans></div>
+            <div className={styles.sectionLabel}>
+              <Trans>Default child template</Trans>
+            </div>
             <select
               className={styles.templateSelect}
               value={defaultChildTemplateId ?? ""}
@@ -171,17 +285,27 @@ export const FormatPanel = ({
         <>
           <div className={styles.divider} />
           <div className={styles.section}>
-            <button className={styles.actionBtn} onClick={onCopyMarkdown}>
+            <button
+              className={styles.actionBtn}
+              onMouseDown={keepFocus}
+              onClick={onCopyMarkdown}
+            >
               <Trans>Copy as Markdown</Trans>
             </button>
           </div>
         </>
       )}
 
-      {hasChildren && (
+      {hasSelection ? (
         <div className={styles.hint}>
-          <Trans>Hold Shift to apply to children</Trans>
+          <Trans>Formatting applies to the selected text</Trans>
         </div>
+      ) : (
+        hasChildren && (
+          <div className={styles.hint}>
+            <Trans>Hold Shift to apply to children</Trans>
+          </div>
+        )
       )}
     </div>
   )

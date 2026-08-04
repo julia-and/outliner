@@ -54,15 +54,15 @@ msgctxt "command palette section"
 msgid "Actions"
 msgstr "Handlinger"
 
-#: src/utils/shortcuts.ts:52
+#: src/utils/shortcuts.ts:56
 msgid "Add child"
 msgstr "Legg til underpunkt"
 
-#: src/utils/shortcuts.ts:53
+#: src/utils/shortcuts.ts:57
 msgid "Add root node"
 msgstr "Legg til rotpunkt"
 
-#: src/utils/shortcuts.ts:51
+#: src/utils/shortcuts.ts:55
 msgid "Add sibling"
 msgstr "Legg til sidepunkt"
 
@@ -71,12 +71,12 @@ msgstr "Legg til sidepunkt"
 msgid "Advanced"
 msgstr "Avansert"
 
-#: src/components/FormatPanel.tsx:103
+#: src/components/FormatPanel.tsx:179
 msgid "Background Color"
 msgstr "Bakgrunnsfarge"
 
 #. placeholder {0}: colorLabel(color)
-#: src/components/FormatPanel.tsx:119
+#: src/components/FormatPanel.tsx:197
 msgid "Background color: {0}"
 msgstr "Bakgrunnsfarge: {0}"
 
@@ -84,7 +84,8 @@ msgstr "Bakgrunnsfarge: {0}"
 msgid "Blue"
 msgstr "Blå"
 
-#: src/utils/shortcuts.ts:68
+#: src/components/FormatPanel.tsx:94
+#: src/utils/shortcuts.ts:74
 msgid "Bold"
 msgstr "Fett skrift"
 
@@ -114,15 +115,15 @@ msgstr "Merknadsboks"
 msgid "Cancel"
 msgstr "Avbryt"
 
-#: src/utils/shortcuts.ts:61
+#: src/utils/shortcuts.ts:65
 msgid "Cancel edit"
 msgstr "Avbryt redigering"
 
-#: src/components/NoteHeader.tsx:45
+#: src/components/NoteHeader.tsx:134
 msgid "Change icon"
 msgstr "Endre ikon"
 
-#: src/components/FormatPanel.tsx:69
+#: src/components/FormatPanel.tsx:141
 msgid "Clear all"
 msgstr "Fjern alt"
 
@@ -130,22 +131,25 @@ msgstr "Fjern alt"
 msgid "Click a shortcut to remap · Esc to close"
 msgstr "Klikk en snarvei for å endre · Esc for å lukke"
 
+#: src/components/FormatPanel.tsx:76
+msgid "Click to apply to the selected text"
+msgstr "Klikk for å bruke på den valgte teksten"
+
 #: src/components/KeyboardShortcuts.tsx:198
 msgid "Click to remap"
 msgstr "Klikk for å endre"
 
-#: src/components/FormatPanel.tsx:47
-#: src/components/FormatPanel.tsx:54
-#: src/components/FormatPanel.tsx:61
+#: src/components/FormatPanel.tsx:77
 msgid "Click to toggle (Shift+click to apply to children)"
 msgstr "Trykk for å bytte (Shift+trykk for å gjelde for barn)"
 
 #: src/components/TemplateManager.tsx:81
 #: src/editor/crepeConfig.ts:148
+#: src/utils/shortcuts.ts:77
 msgid "Code"
 msgstr "Kode"
 
-#: src/utils/shortcuts.ts:32
+#: src/utils/shortcuts.ts:36
 msgid "Collapse / parent"
 msgstr "Lukk / overordnet"
 
@@ -153,7 +157,7 @@ msgstr "Lukk / overordnet"
 msgid "Command palette"
 msgstr "Kommandopalett"
 
-#: src/utils/shortcuts.ts:60
+#: src/utils/shortcuts.ts:64
 msgid "Confirm edit"
 msgstr "Bekreft redigering"
 
@@ -161,11 +165,11 @@ msgstr "Bekreft redigering"
 msgid "Conflicts with \"{label}\" — press a different key"
 msgstr "Konflikt med «{label}» — trykk en annen tast"
 
-#: src/components/FormatPanel.tsx:175
+#: src/components/FormatPanel.tsx:293
 msgid "Copy as Markdown"
 msgstr "Kopier som Markdown"
 
-#: src/utils/shortcuts.ts:57
+#: src/utils/shortcuts.ts:61
 msgid "Copy node"
 msgstr "Kopier punkt"
 
@@ -173,11 +177,15 @@ msgstr "Kopier punkt"
 msgid "Create"
 msgstr "Opprett"
 
-#: src/utils/shortcuts.ts:58
+#: src/utils/shortcuts.ts:62
 msgid "Cut node"
 msgstr "Klipp ut punkt"
 
-#: src/components/FormatPanel.tsx:151
+#: src/utils/fonts.ts:26
+msgid "Default"
+msgstr "Standard"
+
+#: src/components/FormatPanel.tsx:264
 msgid "Default child template"
 msgstr "Standard undermal"
 
@@ -195,7 +203,7 @@ msgstr "Slett"
 msgid "Delete \"{0}\"?"
 msgstr "Slette «{0}»?"
 
-#: src/utils/shortcuts.ts:56
+#: src/utils/shortcuts.ts:60
 msgid "Delete node"
 msgstr "Slett punkt"
 
@@ -212,7 +220,7 @@ msgstr "Rediger innhold"
 msgid "Edit Template"
 msgstr "Rediger mal"
 
-#: src/utils/shortcuts.ts:55
+#: src/utils/shortcuts.ts:59
 msgid "Edit title"
 msgstr "Rediger tittel"
 
@@ -225,7 +233,7 @@ msgstr "Redigering"
 msgid "Editor options"
 msgstr "Editorinnstillinger"
 
-#: src/utils/shortcuts.ts:31
+#: src/utils/shortcuts.ts:35
 msgid "Expand / enter"
 msgstr "Utvid / gå inn"
 
@@ -233,17 +241,25 @@ msgstr "Utvid / gå inn"
 msgid "Export to file"
 msgstr "Eksporter til fil"
 
-#: src/components/OutlineView.tsx:469
+#: src/components/OutlineView.tsx:582
 msgid "Filter..."
 msgstr "Filtrer…"
 
-#: src/utils/shortcuts.ts:33
+#: src/utils/shortcuts.ts:37
 msgid "Focus editor"
 msgstr "Fokuser editor"
+
+#: src/components/FormatPanel.tsx:208
+msgid "Font"
+msgstr "Skrift"
 
 #: src/components/KeyboardShortcuts.tsx:102
 msgid "Formatting"
 msgstr "Formatering"
+
+#: src/components/FormatPanel.tsx:301
+msgid "Formatting applies to the selected text"
+msgstr "Formatering brukes på den valgte teksten"
 
 #: src/editor/calloutPlugin.ts:14
 msgid "Gray"
@@ -287,7 +303,7 @@ msgstr "Overskrift 6"
 msgid "Highlight"
 msgstr "Utheving"
 
-#: src/components/FormatPanel.tsx:183
+#: src/components/FormatPanel.tsx:306
 msgid "Hold Shift to apply to children"
 msgstr "Hold Shift nede for å gjelde for barn"
 
@@ -315,23 +331,28 @@ msgstr "Importer fra Word"
 msgid "Importing…"
 msgstr "Importerer…"
 
-#: src/utils/shortcuts.ts:37
+#: src/utils/shortcuts.ts:41
 msgid "Indent"
 msgstr "Rykk inn"
 
-#: src/utils/shortcuts.ts:62
+#: src/components/FormatPanel.tsx:131
+msgid "Inline code"
+msgstr "Innebygd kode"
+
+#: src/utils/shortcuts.ts:66
 msgid "Insert date"
 msgstr "Sett inn dato"
 
-#: src/utils/shortcuts.ts:64
+#: src/utils/shortcuts.ts:68
 msgid "Insert date+time"
 msgstr "Sett inn dato+tid"
 
-#: src/utils/shortcuts.ts:63
+#: src/utils/shortcuts.ts:67
 msgid "Insert time"
 msgstr "Sett inn tid"
 
-#: src/utils/shortcuts.ts:69
+#: src/components/FormatPanel.tsx:106
+#: src/utils/shortcuts.ts:75
 msgid "Italic"
 msgstr "Kursiv"
 
@@ -370,19 +391,23 @@ msgstr "Laster…"
 msgid "Manage templates"
 msgstr "Administrer maler"
 
-#: src/utils/shortcuts.ts:30
+#: src/utils/fonts.ts:28
+msgid "Monospace"
+msgstr "Fastbredde"
+
+#: src/utils/shortcuts.ts:34
 msgid "Move down"
 msgstr "Flytt ned"
 
-#: src/utils/shortcuts.ts:50
+#: src/utils/shortcuts.ts:54
 msgid "Move node down"
 msgstr "Flytt punkt ned"
 
-#: src/utils/shortcuts.ts:49
+#: src/utils/shortcuts.ts:53
 msgid "Move node up"
 msgstr "Flytt punkt opp"
 
-#: src/utils/shortcuts.ts:29
+#: src/utils/shortcuts.ts:33
 msgid "Move up"
 msgstr "Flytt opp"
 
@@ -416,11 +441,11 @@ msgstr "Ny mal"
 msgid "No matches"
 msgstr "Ingen treff"
 
-#: src/components/OutlineView.tsx:509
+#: src/components/OutlineView.tsx:624
 msgid "No results for \"{filterText}\""
 msgstr "Ingen resultater for «{filterText}»"
 
-#: src/components/FormatPanel.tsx:159
+#: src/components/FormatPanel.tsx:273
 msgid "None"
 msgstr "Ingen"
 
@@ -437,7 +462,7 @@ msgstr "Oransje"
 msgid "Ordered List"
 msgstr "Nummerert liste"
 
-#: src/utils/shortcuts.ts:44
+#: src/utils/shortcuts.ts:48
 msgid "Outdent"
 msgstr "Rykk ut"
 
@@ -450,7 +475,7 @@ msgctxt "command palette section"
 msgid "Outlines"
 msgstr "Disposisjoner"
 
-#: src/utils/shortcuts.ts:59
+#: src/utils/shortcuts.ts:63
 msgid "Paste"
 msgstr "Lim inn"
 
@@ -466,7 +491,7 @@ msgstr "Plassholder"
 msgid "Placeholders"
 msgstr "Plassholdere"
 
-#: src/components/FormatPanel.tsx:129
+#: src/components/FormatPanel.tsx:239
 msgid "Presets"
 msgstr "Forhåndsinnstillinger"
 
@@ -483,7 +508,7 @@ msgstr "Lilla"
 msgid "Quote"
 msgstr "Sitat"
 
-#: src/utils/shortcuts.ts:66
+#: src/utils/shortcuts.ts:70
 msgid "Redo"
 msgstr "Gjør om"
 
@@ -512,6 +537,10 @@ msgstr "Prøv igjen"
 msgid "Rose"
 msgstr "Rosa"
 
+#: src/utils/fonts.ts:29
+msgid "Rounded"
+msgstr "Avrundet"
+
 #: src/components/TemplateManager.tsx:153
 msgid "Save"
 msgstr "Lagre"
@@ -523,6 +552,14 @@ msgstr "Søk i disposisjoner eller kjør en kommando…"
 #: src/components/EditorView.tsx:395
 msgid "Select a note to edit..."
 msgstr "Velg et notat å redigere…"
+
+#: src/components/FormatPanel.tsx:78
+msgid "Select text in the title first"
+msgstr "Merk tekst i tittelen først"
+
+#: src/utils/fonts.ts:27
+msgid "Serif"
+msgstr "Serif"
 
 #: src/components/SettingsMenu.tsx:39
 #: src/components/SettingsMenu.tsx:39
@@ -562,11 +599,12 @@ msgstr "Stablet"
 msgid "Start locally"
 msgstr "Start lokalt"
 
-#: src/components/OutlineView.tsx:436
+#: src/components/OutlineView.tsx:547
 msgid "Start outlining"
 msgstr "Begynn å skrive"
 
-#: src/utils/shortcuts.ts:70
+#: src/components/FormatPanel.tsx:118
+#: src/utils/shortcuts.ts:76
 msgid "Strikethrough"
 msgstr "Gjennomstreket"
 
@@ -619,16 +657,16 @@ msgstr "Maler"
 msgid "Text"
 msgstr "Tekst"
 
-#: src/components/FormatPanel.tsx:77
+#: src/components/FormatPanel.tsx:150
 msgid "Text Color"
 msgstr "Tekstfarge"
 
 #. placeholder {0}: colorLabel(color)
-#: src/components/FormatPanel.tsx:93
+#: src/components/FormatPanel.tsx:168
 msgid "Text color: {0}"
-msgstr ""
+msgstr "Tekstfarge: {0}"
 
-#: src/components/FormatPanel.tsx:42
+#: src/components/FormatPanel.tsx:84
 msgid "Text Format"
 msgstr "Tekstformat"
 
@@ -649,17 +687,18 @@ msgstr "Veksle mørk modus"
 msgid "Type / to use the slash menu"
 msgstr "Skriv / for å bruke hurtigmenyen"
 
-#: src/utils/shortcuts.ts:65
+#: src/utils/shortcuts.ts:69
 msgid "Undo"
 msgstr "Angre"
 
 #: src/components/Breadcrumbs.tsx:26
 #: src/components/CommandPalette.tsx:89
 #: src/components/NodeLinkSearch.tsx:31
-#: src/components/NoteHeader.tsx:76
+#: src/components/NoteHeader.tsx:175
+#: src/components/NoteHeader.tsx:185
 #: src/components/OutlineSwitcher.tsx:61
 #: src/components/OutlineSwitcher.tsx:154
-#: src/components/OutlineView.tsx:569
+#: src/components/OutlineView.tsx:687
 msgid "Untitled"
 msgstr "Uten tittel"
 

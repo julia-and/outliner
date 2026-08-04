@@ -227,6 +227,7 @@ const OutlineWorkspace = ({
           updateTitle={outline.updateTitle}
           handleKeyDown={outline.handleKeyDown}
           handlePasteEvent={outline.handlePasteEvent}
+          stopCapturing={outline.stopCapturing}
           templates={templates}
           containerRef={outlineContainerRef}
         />

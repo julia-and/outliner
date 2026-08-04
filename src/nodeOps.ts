@@ -1,6 +1,7 @@
 import * as Y from "yjs"
-import { NodeYRecord } from "./types"
+import { NodeYRecord, TitleMark } from "./types"
 import { db } from "./db"
+import { normalize, remapMarks, type EditRange } from "./titleMarks"
 import type { ClipboardPayload, ClipboardNode } from "./utils/clipboard"
 
 export function getNodesMap(doc: Y.Doc): Y.Map<NodeYRecord> {
@@ -36,6 +37,7 @@ export function createNode(
   id?: string,
   order?: number,
   templateContent?: string,
+  titleMarks?: TitleMark[],
 ): string {
   const nodesMap = getNodesMap(doc)
   const newId = id ?? crypto.randomUUID()
@@ -43,7 +45,8 @@ export function createNode(
   const lastSibling = siblings.at(-1)
   const nodeOrder = order ?? (lastSibling ? lastSibling[1].order + 1 : 0)
   const now = Date.now()
-  nodesMap.set(newId, {
+  const marks = normalize(titleMarks, title.length)
+  const record: NodeYRecord = {
     parentId,
     title,
     order: nodeOrder,
@@ -52,7 +55,9 @@ export function createNode(
     data: {},
     createdAt: now,
     modifiedAt: now,
-  })
+  }
+  if (marks) record.titleMarks = marks
+  nodesMap.set(newId, record)
   // Ensure nodeContents entry exists for the editor (fire-and-forget)
   db.nodeContents.put({ nodeId: newId }).catch(console.error)
   if (templateContent) pendingNodeContent.set(newId, templateContent)
@@ -180,10 +185,57 @@ export function outdentNode(doc: Y.Doc, id: string): void {
   nodesMap.set(id, { ...node, parentId: parent.parentId, order })
 }
 
-export function updateTitle(doc: Y.Doc, id: string, title: string): void {
+// Builds the next record with `titleMarks` present only when there are marks,
+// so an empty mark list never lingers as a key in the Y.Map value.
+function recordWithMarks(
+  node: NodeYRecord,
+  marks: TitleMark[] | undefined,
+  patch: Partial<NodeYRecord>,
+): NodeYRecord {
+  const { titleMarks: _dropped, ...rest } = node
+  const next: NodeYRecord = { ...rest, ...patch }
+  if (marks && marks.length > 0) next.titleMarks = marks
+  return next
+}
+
+// Title edited by the user. Marks follow the text: `edit` is the exact range
+// the input replaced (see titleSelection.consumePendingTitleEdit); without it
+// remapMarks falls back to a diff, which is ambiguous for repeated text.
+// Title and marks land in a single set, so no observer ever sees marks that
+// describe the previous title.
+export function updateTitle(
+  doc: Y.Doc,
+  id: string,
+  title: string,
+  edit?: EditRange,
+): void {
   const nodesMap = getNodesMap(doc)
   const node = nodesMap.get(id)
-  if (node) nodesMap.set(id, { ...node, title, modifiedAt: Date.now() })
+  if (!node) return
+  const marks = remapMarks(node.titleMarks, node.title, title, edit)
+  nodesMap.set(
+    id,
+    recordWithMarks(node, marks, { title, modifiedAt: Date.now() }),
+  )
+}
+
+// Writes title and marks verbatim — no remapping. This is the path for every
+// formatting write, for insert-mode cancel restoring the pre-edit state, and
+// for paste, all of which already know the marks that belong to the title.
+export function setTitleAndMarks(
+  doc: Y.Doc,
+  id: string,
+  title: string,
+  marks: TitleMark[] | undefined,
+): void {
+  const nodesMap = getNodesMap(doc)
+  const node = nodesMap.get(id)
+  if (!node) return
+  const next = normalize(marks, title.length)
+  nodesMap.set(
+    id,
+    recordWithMarks(node, next, { title, modifiedAt: Date.now() }),
+  )
 }
 
 // Advance a node's modifiedAt. Call after any user edit to the node that
@@ -263,13 +315,24 @@ export function pasteSubtree(
     nodeParentId: string | null,
     order: number | undefined,
   ): void => {
-    const newId = createNode(doc, nodeParentId, node.title, undefined, order)
-    if (Object.keys(node.style).length > 0) {
+    // A foreign clipboard payload is untrusted: `style` may be missing
+    // entirely, and reading its keys unguarded threw inside doc.transact and
+    // aborted the whole paste. createNode normalizes the marks.
+    const newId = createNode(
+      doc,
+      nodeParentId,
+      node.title,
+      undefined,
+      order,
+      undefined,
+      node.titleMarks,
+    )
+    if (node.style && Object.keys(node.style).length > 0) {
       const n = nodesMap.get(newId)
       if (n) nodesMap.set(newId, { ...n, style: node.style })
     }
     if (nodeParentId === parentId) rootIds.push(newId)
-    for (const child of node.children) {
+    for (const child of node.children ?? []) {
       insertNode(child, newId, undefined)
     }
   }

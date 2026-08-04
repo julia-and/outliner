@@ -9,15 +9,26 @@ import {
 import * as Y from "yjs"
 import {
   updateTitle as storeUpdateTitle,
+  setTitleAndMarks,
   getActiveNodeId,
   setActiveNodeId,
   pasteSubtree,
   createNode,
   getNodesMap,
 } from "../store"
-import { NodeYRecord, OutletNode } from "../types"
+import { NodeYRecord, OutletNode, TitleMark } from "../types"
+import { applyMark, remapMarks, type EditRange } from "../titleMarks"
+import {
+  clearPendingTitleEdit,
+  clearTitleSelection,
+  consumePendingTitleEdit,
+} from "../titleSelection"
 import { parseClipboard } from "../utils/clipboard"
-import { dispatchOutlineKey, OutlineKeyContext } from "./outlineKeyboard"
+import {
+  dispatchOutlineKey,
+  OutlineKeyContext,
+  OriginalTitleSnapshot,
+} from "./outlineKeyboard"
 
 function flattenVisibleNodes(
   nodesSnapshot: Map<string, NodeYRecord>,
@@ -42,6 +53,10 @@ function flattenVisibleNodes(
       title: node.title,
       depth,
       style: node.style || {},
+      // Load-bearing: without this the row renders unformatted AND
+      // originalTitleRef snapshots undefined marks, so insert.cancel would
+      // "restore" a title that has lost every mark.
+      titleMarks: node.titleMarks,
       collapsed: node.collapsed,
       hasChildren: children.length > 0,
       data: node.data || {},
@@ -56,6 +71,51 @@ function flattenVisibleNodes(
   for (const [id, node] of roots) visit(id, node, 0)
 
   return result
+}
+
+/**
+ * Typing the closing backtick of a `` `text` `` pair strips both backticks and
+ * marks what was between them as code — the same trick highlightPlugin.ts uses
+ * for `==text==`. Only reachable with a real EditRange, because that is the
+ * only way to know *which* character was just typed.
+ *
+ * Returns the write to perform, or null when this edit did not close a pair.
+ */
+function backtickCodeWrite(
+  record: NodeYRecord,
+  text: string,
+  edit: EditRange,
+): { title: string; marks: TitleMark[]; caret: number } | null {
+  if (edit.insertedLength !== 1 || text[edit.from] !== "`") return null
+  const open = text.lastIndexOf("`", edit.from - 1)
+  // No opener, an empty pair (``), or — because lastIndexOf clamps a negative
+  // fromIndex to 0 — the just-typed backtick finding itself at index 0.
+  if (open < 0 || open >= edit.from - 1) return null
+
+  // Three position maps, each with its own exact range, applied in
+  // right-to-left order so earlier indices stay valid. Collapsing them into a
+  // single edit spanning the pair would map every interior position to `open`
+  // and wipe any mark already inside the backticks.
+  const typed = remapMarks(record.titleMarks, record.title, text, edit)
+  const withoutClose = text.slice(0, edit.from) + text.slice(edit.from + 1)
+  const closed = remapMarks(typed, text, withoutClose, {
+    from: edit.from,
+    to: edit.from + 1,
+    insertedLength: 0,
+  })
+  const title = withoutClose.slice(0, open) + withoutClose.slice(open + 1)
+  const opened = remapMarks(closed, withoutClose, title, {
+    from: open,
+    to: open + 1,
+    insertedLength: 0,
+  })
+
+  const end = open + (edit.from - open - 1)
+  return {
+    title,
+    marks: applyMark(opened, open, end, { code: true }),
+    caret: end,
+  }
 }
 
 function useNodesSnapshot(
@@ -119,8 +179,9 @@ export function useOutline(
   const [mode, setMode] = useState<"nav" | "insert">("nav")
 
   // originalTitle is plain mutable state (not React state) — handlers read
-  // and write it directly, no re-render needed.
-  const originalTitleRef = useRef<string | null>(null)
+  // and write it directly, no re-render needed. It carries the marks too:
+  // restoring the text alone would leave the edited run's marks behind.
+  const originalTitleRef = useRef<OriginalTitleSnapshot | null>(null)
 
   const nodesMap = useMemo(() => getNodesMap(outlineDoc), [outlineDoc])
   const undoManager = useMemo(
@@ -177,30 +238,91 @@ export function useOutline(
     setActiveId(first.id)
   }, [nodes])
 
-  const handleSetActive = useCallback((id: string) => {
-    setActiveId(id)
+  // The title-on-entry snapshot for `id`, or a blank one when the node is
+  // gone. insert.cancel writes exactly this back, so it must always describe
+  // the row that is actually being edited.
+  const snapshotTitle = useCallback((id: string | null) => {
+    const node = liveRef.current.nodes.find((n) => n.id === id)
+    originalTitleRef.current = node
+      ? { title: node.title, marks: node.titleMarks }
+      : { title: "", marks: undefined }
   }, [])
 
-  const handleSetMode = useCallback((m: "nav" | "insert", forId?: string) => {
-    if (m === "insert") {
-      const id = forId ?? liveRef.current.activeId
-      const node = liveRef.current.nodes.find((n) => n.id === id)
-      originalTitleRef.current = node ? node.title : ""
-    } else {
-      originalTitleRef.current = null
-    }
-    setMode(m)
-  }, [])
+  const handleSetActive = useCallback(
+    (id: string) => {
+      // Update liveRef synchronously, not just via the next render. Callers do
+      // `setActiveId(id); setMode("insert")` in one tick (row double-click is
+      // the live example), and React state has not moved yet at that point — so
+      // a setMode with no forId used to snapshot the PREVIOUS row's title and
+      // insert.cancel then wrote it to the wrong node.
+      const previous = liveRef.current.activeId
+      liveRef.current.activeId = id
+      setActiveId(id)
+      if (previous === id) return
+      // Moving the active row *while already in insert mode* — a left-click or
+      // a right-click on another row — leaves that row rendering an <input>
+      // with the previous row's snapshot still loaded. Escape would then write
+      // the old row's title and marks onto the new one, permanently. Every
+      // active-id change funnels through here, so re-snapshotting here covers
+      // all of them.
+      if (liveRef.current.mode === "insert") snapshotTitle(id)
+      // The selection belongs to the row we just left.
+      clearTitleSelection()
+      clearPendingTitleEdit()
+    },
+    [snapshotTitle],
+  )
+
+  const handleSetMode = useCallback(
+    (m: "nav" | "insert", forId?: string) => {
+      liveRef.current.mode = m
+      if (m === "insert") {
+        snapshotTitle(forId ?? liveRef.current.activeId)
+      } else {
+        originalTitleRef.current = null
+        // Leaving insert mode ends the selection the user could see. Without
+        // this the stale range still answers "what is selected", so a
+        // right-click format action or a nav-mode Cmd+B would apply a mark to
+        // invisible characters instead of styling the row.
+        clearTitleSelection()
+      }
+      setMode(m)
+    },
+    [snapshotTitle],
+  )
 
   const handleUpdateTitle = useCallback(
     (id: string, text: string) => {
-      storeUpdateTitle(outlineDoc, id, text)
+      // Recorded on beforeinput by the title input. With it remapMarks gets
+      // the exact range that was replaced instead of an ambiguous diff.
+      const edit = consumePendingTitleEdit(id)
+      const record = edit ? nodesMap.get(id) : undefined
+      const backtick = record && edit && backtickCodeWrite(record, text, edit)
+      if (backtick) {
+        // Its own undo step: Cmd+Z should give the backticks back, not undo
+        // whatever the user typed in the preceding half second.
+        undoManager.stopCapturing()
+        setTitleAndMarks(outlineDoc, id, backtick.title, backtick.marks)
+        // The write shortened the title by two, so the input's caret has to
+        // be moved back with it. Same shape as insertDateText.
+        const input = document.activeElement
+        if (input instanceof HTMLInputElement) {
+          const { caret } = backtick
+          requestAnimationFrame(() => input.setSelectionRange(caret, caret))
+        }
+        return
+      }
+      storeUpdateTitle(outlineDoc, id, text, edit)
     },
-    [outlineDoc],
+    [outlineDoc, nodesMap, undoManager],
   )
 
   const handleUndo = useCallback(() => undoManager.undo(), [undoManager])
   const handleRedo = useCallback(() => undoManager.redo(), [undoManager])
+  const stopCapturing = useCallback(
+    () => undoManager.stopCapturing(),
+    [undoManager],
+  )
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent | KeyboardEvent) => {
@@ -220,10 +342,18 @@ export function useOutline(
         focusEditor: live.onFocusEditor,
         getTemplateContent: live.getTemplateContent,
         originalTitleRef,
+        stopCapturing,
       }
       dispatchOutlineKey(ctx, live.mode)
     },
-    [outlineDoc, handleSetActive, handleSetMode, handleUndo, handleRedo],
+    [
+      outlineDoc,
+      handleSetActive,
+      handleSetMode,
+      handleUndo,
+      handleRedo,
+      stopCapturing,
+    ],
   )
 
   const handlePasteEvent = useCallback(
@@ -259,5 +389,10 @@ export function useOutline(
     handlePasteEvent,
     handleUndo,
     handleRedo,
+    // The undo manager is private to this hook, but the format panel writes
+    // marks too and needs the same capture break the keyboard path gets via
+    // OutlineKeyContext — otherwise a click-to-format merges into whatever
+    // the user typed in the preceding half second.
+    stopCapturing,
   }
 }

@@ -43,10 +43,7 @@ beforeEach(async () => {
   nodeContentDocMap.clear()
   imageMap.clear()
 
-  await Promise.all([
-    db.outlines.clear(),
-    db.nodeContents.clear(),
-  ])
+  await Promise.all([db.outlines.clear(), db.nodeContents.clear()])
 
   // --- outlines ---
   const origOutlinesAdd = db.outlines.add.bind(db.outlines)
@@ -63,7 +60,10 @@ beforeEach(async () => {
   vi.spyOn(db.outlines, "get").mockImplementation(async (id: any) => {
     const row = await origOutlinesGet(id)
     if (!row) return undefined
-    return { ...row, content: outlineDocMap.get(row.id as string) ?? new Y.Doc() }
+    return {
+      ...row,
+      content: outlineDocMap.get(row.id as string) ?? new Y.Doc(),
+    }
   })
 
   // --- nodeContents put / get ---
@@ -94,7 +94,10 @@ beforeEach(async () => {
           toArray: async () =>
             ids
               .filter((id) => nodeContentDocMap.has(id))
-              .map((id) => ({ nodeId: id, content: nodeContentDocMap.get(id) })),
+              .map((id) => ({
+                nodeId: id,
+                content: nodeContentDocMap.get(id),
+              })),
         }),
       } as any
     }
@@ -134,6 +137,7 @@ function makeDoc(
     order?: number
     collapsed?: boolean
     style?: Record<string, unknown>
+    titleMarks?: unknown
   }>,
 ): Y.Doc {
   const doc = new Y.Doc()
@@ -146,7 +150,10 @@ function makeDoc(
       collapsed: n.collapsed ?? false,
       style: (n.style ?? {}) as any,
       data: {},
-    })
+      // The key is set only when present, mirroring the spine's convention
+      // that `titleMarks` is deleted rather than written as undefined.
+      ...(n.titleMarks !== undefined ? { titleMarks: n.titleMarks } : {}),
+    } as any)
   }
   return doc
 }
@@ -154,7 +161,12 @@ function makeDoc(
 async function seedOutline(name: string, doc: Y.Doc): Promise<string> {
   const id = crypto.randomUUID()
   // db.outlines.add spy handles Y.Doc → outlineDocMap
-  await db.outlines.add({ id, name, createdAt: Date.now(), content: doc } as any)
+  await db.outlines.add({
+    id,
+    name,
+    createdAt: Date.now(),
+    content: doc,
+  } as any)
   return id
 }
 
@@ -189,7 +201,9 @@ describe("round-trip node fidelity", () => {
     expect(titles).toEqual(["Child One", "Child Two", "Root One", "Root Two"])
 
     // Root nodes have null parentId
-    const roots = Array.from(nodesMap.values()).filter((n) => n.parentId === null)
+    const roots = Array.from(nodesMap.values()).filter(
+      (n) => n.parentId === null,
+    )
     expect(roots.map((n) => n.title).sort()).toEqual(["Root One", "Root Two"])
 
     // All non-null parentIds point to valid nodes in the imported map
@@ -206,7 +220,10 @@ describe("round-trip node fidelity", () => {
     const children = Array.from(nodesMap.values()).filter(
       (n) => n.parentId === rootOneId,
     )
-    expect(children.map((n) => n.title).sort()).toEqual(["Child One", "Child Two"])
+    expect(children.map((n) => n.title).sort()).toEqual([
+      "Child One",
+      "Child Two",
+    ])
   })
 
   it("preserves styles", async () => {
@@ -274,7 +291,9 @@ describe("ZIP structure", () => {
     const unzipped = fflate.unzipSync(zipBytes)
     const manifest = JSON.parse(fflate.strFromU8(unzipped["manifest.json"]))
 
-    expect(manifest.version).toBe(1)
+    // Bumped 1 → 2 when node records gained `titleMarks`, so an older build
+    // refuses an archive it would render as plain text.
+    expect(manifest.version).toBe(2)
     expect(manifest.name).toBe("Manifest Test")
     expect(typeof manifest.createdAt).toBe("number")
     expect(typeof manifest.exportedAt).toBe("number")
@@ -441,5 +460,122 @@ describe("image handling", () => {
     const restoredDoc = nodeContentDocMap.get(newNodeId)
     const text = restoredDoc?.getText("content").toString() ?? ""
     expect(text).toContain(IMG_UUID)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// titleMarks
+//
+// Import writes records straight into the nodes map, bypassing createNode and
+// updateTitle, so it is the one path where a hand-edited archive could plant a
+// mark that then syncs forever. These pin that `normalize` guards it.
+// ---------------------------------------------------------------------------
+
+describe("titleMarks through the zip", () => {
+  it("round-trips valid marks", async () => {
+    const marks = [
+      { from: 0, to: 4, bold: true },
+      { from: 1, to: 3, color: "var(--color-green)" },
+    ]
+    const outlineId = await seedOutline(
+      "Marks",
+      makeDoc([{ id: "n1", title: "Root", titleMarks: marks }]),
+    )
+    const zipBytes = await exportOutline(outlineId)
+
+    const unzipped = fflate.unzipSync(zipBytes)
+    const nodesJson = JSON.parse(fflate.strFromU8(unzipped["nodes.json"]))
+    expect(nodesJson["n1"].titleMarks).toEqual(marks)
+
+    const importedId = await importOutlineFromZip(zipBytes)
+    const imported = await db.outlines.get(importedId)
+    const [, node] = Array.from(getNodesMap(imported!.content).entries())[0]
+    expect(node.titleMarks).toEqual(marks)
+  })
+
+  it("does not invent the key for an unformatted node", async () => {
+    const outlineId = await seedOutline(
+      "Plain",
+      makeDoc([{ id: "n1", title: "Plain" }]),
+    )
+    const importedId = await importOutlineFromZip(
+      await exportOutline(outlineId),
+    )
+    const imported = await db.outlines.get(importedId)
+    const [, node] = Array.from(getNodesMap(imported!.content).entries())[0]
+    expect("titleMarks" in node).toBe(false)
+  })
+
+  it("normalizes hostile marks on import", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const hostile = [
+      { from: 0, to: 2, color: "url(https://evil.example)" },
+      { from: 3, to: 9999, bold: true },
+      { from: 4, to: 1, italic: true },
+      { from: 0, to: 5, fontFamily: "Comic Sans" },
+      { from: 0, to: 5, code: true },
+    ]
+    const outlineId = await seedOutline(
+      "Hostile",
+      makeDoc([{ id: "n1", title: "Hello", titleMarks: hostile }]),
+    )
+    const importedId = await importOutlineFromZip(
+      await exportOutline(outlineId),
+    )
+    const imported = await db.outlines.get(importedId)
+    const [, node] = Array.from(getNodesMap(imported!.content).entries())[0]
+
+    // The out-of-palette color, the unknown font and the inverted range are
+    // gone; the over-long range is clamped to the title.
+    expect(node.titleMarks).toEqual([
+      { code: true, from: 0, to: 5 },
+      { bold: true, from: 3, to: 5 },
+    ])
+    expect(warn).toHaveBeenCalled()
+  })
+
+  it("drops the key entirely when nothing survives", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const outlineId = await seedOutline(
+      "Empty",
+      makeDoc([
+        {
+          id: "n1",
+          title: "Hi",
+          titleMarks: [{ from: 9, to: 20, bold: true }],
+        },
+      ]),
+    )
+    const importedId = await importOutlineFromZip(
+      await exportOutline(outlineId),
+    )
+    const imported = await db.outlines.get(importedId)
+    const [, node] = Array.from(getNodesMap(imported!.content).entries())[0]
+    expect("titleMarks" in node).toBe(false)
+    expect(warn).toHaveBeenCalled()
+  })
+
+  it("refuses a newer archive but still accepts a version 1 archive", async () => {
+    const outlineId = await seedOutline(
+      "Ver",
+      makeDoc([{ id: "n1", title: "A" }]),
+    )
+    const unzipped = fflate.unzipSync(await exportOutline(outlineId))
+
+    const rebuild = (version: number) => {
+      const manifest = JSON.parse(fflate.strFromU8(unzipped["manifest.json"]))
+      manifest.version = version
+      return fflate.zipSync({
+        ...unzipped,
+        "manifest.json": new Uint8Array(
+          new TextEncoder().encode(JSON.stringify(manifest)),
+        ),
+      } as any)
+    }
+
+    await expect(importOutlineFromZip(rebuild(99))).rejects.toThrow(
+      /Unsupported archive version/,
+    )
+    await expect(importOutlineFromZip(rebuild(1))).resolves.toBeTruthy()
   })
 })

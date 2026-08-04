@@ -9,7 +9,17 @@
   min-height: 32px;
   color: var(--text-primary);
   position: relative;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+  /* Pinned, not inherited from the 1.5 on :root. The row shows either an
+     <input> or a <span> of formatted segments and the two must measure the
+     same: OutlineView's virtualizer uses a constant estimateSize of 32 and
+     never calls measureElement, so a span that grows for a serif or rounded
+     font mark would overlap its neighbours and make computeDropTarget read
+     stale geometry. 24px + the 4px padding above and below is the 32px the
+     virtualizer assumes, and matches what 1.5 x 16px resolves to today. */
+  line-height: 24px;
 }
 
 .active {
@@ -129,6 +139,9 @@
 
 .input {
   font: inherit;
+  /* `font: inherit` already carries the row's line-height; restated so the
+     height parity with .rowTitle is visible without chasing the shorthand. */
+  line-height: inherit;
   width: 100%;
   border: none;
   background: transparent;
@@ -138,9 +151,46 @@
   margin: 0;
 }
 
-.input:disabled {
+/* --- Formatted (non-editing) title ---------------------------------------
+
+   The span branch. A span wraps and ignores width, so without these four
+   declarations it renders taller than the input it replaces — measured at
+   42px against the input's 32px, and 55px once a font-family mark is in
+   play. Every one of them is load-bearing. */
+.segments {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: inherit;
-  -webkit-text-fill-color: inherit;
-  background: transparent;
-  pointer-events: none;
+}
+
+/* Row-specific sizing. Kept off .segments because NoteHeader shares that
+   class and needs its own line-height, and two single-class rules would
+   otherwise be decided by stylesheet order. */
+.rowTitle {
+  flex: 1;
+  line-height: inherit;
+}
+
+/* 1, not `inherit`. A mark can change the font family or size, and an inline
+   box's half-leading is computed from its own font metrics — so a box that
+   inherits the row's 24px but renders in a different face sits at a different
+   top and bottom than the strut and stretches the line box anyway. Measured
+   in Chromium: with `inherit` a mono 0.9em segment made the row 34px and a
+   plain 0.9em segment 33px, against the input's 32px. With `line-height: 1`
+   every combination measured 32px, and no segment box fell outside its
+   container, so nothing is clipped. The row height still comes from the
+   strut, which .row pins at 24px. */
+.segment {
+  line-height: 1;
+}
+
+.segmentCode {
+  font-family: "Fira Code", Menlo, Monaco, "Courier New", Courier, monospace;
+  font-size: 0.9em;
+  line-height: 1;
+  background: var(--bg-hover);
+  border-radius: 3px;
+  padding: 0 3px;
 }

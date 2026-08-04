@@ -6,7 +6,9 @@
   border-bottom: 1px solid var(--border);
   background: var(--bg-surface);
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .iconBtn {
@@ -36,18 +38,27 @@
   background: var(--bullet-empty);
 }
 
-.titleInput {
+/* .titleInput and .titleText are the two branches of the same control — one
+   is swapped for the other on focus — so every box-affecting declaration has
+   to agree between them, line-height included. 30px is pinned rather than
+   left to `normal` so a serif or rounded font mark cannot grow the header. */
+.titleInput,
+.titleText {
   flex: 1;
-  border: none;
-  background: transparent;
-  font: inherit;
+  min-width: 0;
   font-size: 22px;
   font-weight: 600;
+  line-height: 30px;
   color: inherit;
-  outline: none;
   padding: 4px 6px;
   border-radius: 4px;
-  min-width: 0;
+}
+
+.titleInput {
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  outline: none;
 }
 
 .titleInput:focus {
@@ -55,6 +66,20 @@
 }
 
 .titleInput::placeholder {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.titleText {
+  cursor: text;
+  outline: none;
+}
+
+.titleText:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--resizer-active);
+}
+
+.placeholder {
   color: var(--text-secondary);
   font-weight: 400;
 }

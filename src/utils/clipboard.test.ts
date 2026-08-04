@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   buildClipboardPayload,
   payloadToHtml,
@@ -6,7 +6,7 @@ import {
   parseClipboard,
 } from "./clipboard"
 import type { ClipboardNode, ClipboardPayload } from "./clipboard"
-import type { NodeYRecord } from "../types"
+import type { NodeYRecord, TitleMark } from "../types"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -34,6 +34,22 @@ function leaf(title: string, style: NodeYRecord["style"] = {}): ClipboardNode {
   return { title, style, children: [] }
 }
 
+// Wraps an arbitrary JSON value in the internal clipboard envelope, the way a
+// hostile application would: the attribute is the only thing parseClipboard
+// trusts, and nothing constrains what it contains.
+function internalHtml(raw: unknown): string {
+  const json = JSON.stringify(raw)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+  return `<ul data-outline-nodes="${json}"><li>decoy</li></ul>`
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 // ---------------------------------------------------------------------------
 // buildClipboardPayload
 // ---------------------------------------------------------------------------
@@ -52,7 +68,9 @@ describe("buildClipboardPayload", () => {
   })
 
   it("preserves node style", () => {
-    const map = makeNodesMap([{ id: "a", title: "Styled", style: { bold: true, color: "#f00" } }])
+    const map = makeNodesMap([
+      { id: "a", title: "Styled", style: { bold: true, color: "#f00" } },
+    ])
     const result = buildClipboardPayload("a", map)
     expect(result.nodes[0].style).toEqual({ bold: true, color: "#f00" })
   })
@@ -65,7 +83,11 @@ describe("buildClipboardPayload", () => {
       { id: "c3", title: "Third", parentId: "root", order: 5 },
     ])
     const result = buildClipboardPayload("root", map)
-    expect(result.nodes[0].children.map((c) => c.title)).toEqual(["Third", "First", "Second"])
+    expect(result.nodes[0].children.map((c) => c.title)).toEqual([
+      "Third",
+      "First",
+      "Second",
+    ])
   })
 
   it("builds nested tree recursively", () => {
@@ -79,9 +101,29 @@ describe("buildClipboardPayload", () => {
     expect(result.nodes[0].children[0].children[0].title).toBe("Grand")
   })
 
+  it("carries titleMarks off the record", () => {
+    const titleMarks: TitleMark[] = [{ from: 0, to: 5, bold: true }]
+    const map = makeNodesMap([{ id: "a", title: "Alpha", titleMarks }])
+    const result = buildClipboardPayload("a", map)
+    expect(result.nodes[0].titleMarks).toEqual(titleMarks)
+  })
+
+  it("omits titleMarks entirely when the record has none", () => {
+    const map = makeNodesMap([{ id: "a", title: "Alpha" }])
+    const result = buildClipboardPayload("a", map)
+    expect("titleMarks" in result.nodes[0]).toBe(false)
+  })
+
   it("falls back to empty style when node style is falsy", () => {
     const map = new Map<string, NodeYRecord>()
-    map.set("a", { parentId: null, title: "X", order: 0, collapsed: false, style: undefined as any, data: {} })
+    map.set("a", {
+      parentId: null,
+      title: "X",
+      order: 0,
+      collapsed: false,
+      style: undefined as any,
+      data: {},
+    })
     const result = buildClipboardPayload("a", map)
     expect(result.nodes[0].style).toEqual({})
   })
@@ -100,7 +142,7 @@ describe("payloadToHtml", () => {
   })
 
   it("encodes special characters in title attribute", () => {
-    const payload: ClipboardPayload = { nodes: [leaf('<b>bold</b> & more')] }
+    const payload: ClipboardPayload = { nodes: [leaf("<b>bold</b> & more")] }
     const html = payloadToHtml(payload)
     expect(html).not.toContain("<b>")
     expect(html).toContain("&lt;b&gt;")
@@ -160,7 +202,9 @@ describe("payloadToPlainText", () => {
   })
 
   it("handles multiple root nodes", () => {
-    const payload: ClipboardPayload = { nodes: [leaf("A"), leaf("B"), leaf("C")] }
+    const payload: ClipboardPayload = {
+      nodes: [leaf("A"), leaf("B"), leaf("C")],
+    }
     expect(payloadToPlainText(payload)).toBe("- A\n- B\n- C")
   })
 
@@ -205,6 +249,88 @@ describe("parseClipboard — internal HTML roundtrip", () => {
     // Internal fails → external falls back to parseListElement
     expect(result.nodes.length).toBeGreaterThanOrEqual(0)
   })
+
+  it("recovers titleMarks on roots and on nested children", () => {
+    const original: ClipboardPayload = {
+      nodes: [
+        {
+          title: "Root",
+          style: {},
+          titleMarks: [
+            { from: 0, to: 4, bold: true },
+            { from: 1, to: 3, color: "var(--color-green)" },
+          ],
+          children: [
+            {
+              title: "Child",
+              style: {},
+              titleMarks: [{ from: 0, to: 5, fontFamily: "mono" }],
+              children: [],
+            },
+          ],
+        },
+      ],
+    }
+    const recovered = parseClipboard(payloadToHtml(original), null)
+    expect(recovered).toEqual(original)
+  })
+
+  it("does not invent a titleMarks key for unformatted nodes", () => {
+    const recovered = parseClipboard(
+      payloadToHtml({ nodes: [leaf("Plain")] }),
+      null,
+    )
+    expect("titleMarks" in recovered.nodes[0]).toBe(false)
+  })
+
+  it("neutralizes a hostile titleMarks payload through normalize", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const html = internalHtml({
+      nodes: [
+        {
+          title: "Hello",
+          style: {},
+          titleMarks: [
+            { from: 0, to: 2, color: "url(https://evil.example/x)" },
+            { from: 3, to: 9999, bold: true },
+            { from: 4, to: 1, italic: true },
+            { from: 0, to: 5, fontFamily: "Comic Sans" },
+            { from: 0, to: 5, code: true },
+            "not an object",
+          ],
+          children: [],
+        },
+      ],
+    })
+
+    const result = parseClipboard(html, null)
+
+    // Palette-foreign colour, unknown font family and the inverted range are
+    // gone; the out-of-range mark is clamped to the title.
+    expect(result.nodes[0].titleMarks).toEqual([
+      { code: true, from: 0, to: 5 },
+      { bold: true, from: 3, to: 5 },
+    ])
+    expect(warn).toHaveBeenCalled()
+  })
+
+  it("survives a payload whose nodes field is not an array", () => {
+    const html = internalHtml({ nodes: { evil: true } })
+    expect(() => parseClipboard(html, null)).not.toThrow()
+    // Internal parse bails → external parse sees the decoy LI
+    expect(parseClipboard(html, null).nodes.map((n) => n.title)).toEqual([
+      "decoy",
+    ])
+  })
+
+  it("skips non-object entries inside nodes", () => {
+    const html = internalHtml({
+      nodes: [null, 7, { title: "Real", style: {}, children: [] }],
+    })
+    expect(parseClipboard(html, null).nodes.map((n) => n.title)).toEqual([
+      "Real",
+    ])
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -228,7 +354,10 @@ describe("parseClipboard — external HTML", () => {
     const html = `<ul><li>Parent<ul><li>Child A</li><li>Child B</li></ul></li></ul>`
     const result = parseClipboard(html, null)
     expect(result.nodes[0].title).toBe("Parent")
-    expect(result.nodes[0].children.map((c) => c.title)).toEqual(["Child A", "Child B"])
+    expect(result.nodes[0].children.map((c) => c.title)).toEqual([
+      "Child A",
+      "Child B",
+    ])
   })
 
   it("extracts text from LI stripping nested UL content from title", () => {
@@ -272,7 +401,9 @@ describe("parseClipboard — plain text", () => {
 
   it("parses a single line", () => {
     const result = parseClipboard(null, "Hello world")
-    expect(result.nodes).toEqual([{ title: "Hello world", style: {}, children: [] }])
+    expect(result.nodes).toEqual([
+      { title: "Hello world", style: {}, children: [] },
+    ])
   })
 
   it("strips leading dash-space bullet", () => {
@@ -300,7 +431,10 @@ describe("parseClipboard — plain text", () => {
     const text = "- Parent\n  - Child\n  - Child2"
     const result = parseClipboard(null, text)
     expect(result.nodes[0].title).toBe("Parent")
-    expect(result.nodes[0].children.map((c) => c.title)).toEqual(["Child", "Child2"])
+    expect(result.nodes[0].children.map((c) => c.title)).toEqual([
+      "Child",
+      "Child2",
+    ])
   })
 
   it("parses 4-space indented children", () => {
@@ -358,6 +492,9 @@ describe("parseClipboard — plain text", () => {
     const plain = payloadToPlainText(original)
     const recovered = parseClipboard(null, plain)
     expect(recovered.nodes[0].title).toBe("Root")
-    expect(recovered.nodes[0].children.map((c) => c.title)).toEqual(["Child A", "Child B"])
+    expect(recovered.nodes[0].children.map((c) => c.title)).toEqual([
+      "Child A",
+      "Child B",
+    ])
   })
 })

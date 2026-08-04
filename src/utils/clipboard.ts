@@ -1,8 +1,10 @@
-import { NodeStyle, NodeYRecord } from "../types"
+import { normalize } from "../titleMarks"
+import { NodeStyle, NodeYRecord, TitleMark } from "../types"
 
 export interface ClipboardNode {
   title: string
   style: NodeStyle
+  titleMarks?: TitleMark[]
   children: ClipboardNode[]
 }
 
@@ -30,11 +32,17 @@ export function buildClipboardPayload(
     const children = (childMap.get(id) ?? [])
       .map(([childId]) => buildNode(childId))
       .filter((n): n is ClipboardNode => n !== null)
-    return {
+    const built: ClipboardNode = {
       title: node.title,
       style: node.style ?? {},
       children,
     }
+    // Only set the key when there are marks — a record without formatting has
+    // no `titleMarks` key at all, and JSON.stringify would drop it anyway.
+    if (node.titleMarks && node.titleMarks.length > 0) {
+      built.titleMarks = node.titleMarks
+    }
+    return built
   }
 
   const root = buildNode(rootId)
@@ -75,6 +83,34 @@ export function payloadToPlainText(payload: ClipboardPayload): string {
   return lines.join("\n")
 }
 
+// The `data-outline-nodes` attribute is JSON from *any* application's
+// clipboard, and it flows straight into pasteSubtree. Marks therefore pass
+// through the mark algebra's trust boundary here, on the parse side, so an
+// out-of-range range or a colour outside COLOR_PALETTE can never reach the
+// document. Titles and children are shape-checked for the same reason.
+function sanitizeNodes(raw: unknown): ClipboardNode[] {
+  if (!Array.isArray(raw)) return []
+  const out: ClipboardNode[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue
+    const node = entry as Partial<ClipboardNode>
+    const title = typeof node.title === "string" ? node.title : ""
+    const style =
+      node.style && typeof node.style === "object"
+        ? node.style
+        : ({} as NodeStyle)
+    const clean: ClipboardNode = {
+      title,
+      style,
+      children: sanitizeNodes(node.children),
+    }
+    const marks = normalize(node.titleMarks, title.length)
+    if (marks) clean.titleMarks = marks
+    out.push(clean)
+  }
+  return out
+}
+
 function parseInternalHtml(html: string): ClipboardPayload | null {
   try {
     const parser = new DOMParser()
@@ -83,7 +119,11 @@ function parseInternalHtml(html: string): ClipboardPayload | null {
     if (!ul) return null
     const json = ul.getAttribute("data-outline-nodes")
     if (!json) return null
-    return JSON.parse(json) as ClipboardPayload
+    const parsed: unknown = JSON.parse(json)
+    if (!parsed || typeof parsed !== "object") return null
+    const nodes = (parsed as { nodes?: unknown }).nodes
+    if (!Array.isArray(nodes)) return null
+    return { nodes: sanitizeNodes(nodes) }
   } catch {
     return null
   }
@@ -112,7 +152,9 @@ function parseListElement(ul: Element): ClipboardNode[] {
     const title = extractLiTitle(child)
     const nestedList = child.querySelector(":scope > ul, :scope > ol")
     const children = nestedList ? parseListElement(nestedList) : []
-    result.push({ title, style: {}, children })
+    // External HTML carries no marks — reading them back out of real tags is
+    // deferred — but the field is named so the shape stays explicit.
+    result.push({ title, style: {}, titleMarks: undefined, children })
   }
   return result
 }

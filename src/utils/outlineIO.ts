@@ -2,7 +2,13 @@ import * as Y from "yjs"
 import * as fflate from "fflate"
 import { DexieYProvider } from "y-dexie"
 import { db, getNodesMap, createOutline } from "../store"
+import { normalize } from "../titleMarks"
 import { NodeYRecord } from "../types"
+
+// 1 → 2: node records may carry `titleMarks`. A version 1 archive simply has
+// none, so it still imports; a version this build does not know about is
+// refused rather than rendered wrong.
+const MANIFEST_VERSION = 2
 
 interface Manifest {
   version: number
@@ -53,7 +59,8 @@ export async function exportOutline(outlineId: string): Promise<Uint8Array> {
 
   // 4. Scan content bytes for ol-image:// UUIDs
   const imageUuids = new Set<string>()
-  const uuidPattern = /ol-image:\/\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g
+  const uuidPattern =
+    /ol-image:\/\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g
   for (const encoded of Object.values(contentEntries)) {
     const text = new TextDecoder("utf-8", { fatal: false }).decode(encoded)
     for (const match of text.matchAll(uuidPattern)) {
@@ -76,7 +83,7 @@ export async function exportOutline(outlineId: string): Promise<Uint8Array> {
 
   // 6. Build and return ZIP
   const manifest: Manifest = {
-    version: 1,
+    version: MANIFEST_VERSION,
     name: outline.name,
     createdAt: outline.createdAt,
     exportedAt: Date.now(),
@@ -103,6 +110,14 @@ export async function importOutlineFromZip(
   const unzipped = fflate.unzipSync(zipBytes)
   const dec = new TextDecoder()
   const manifest: Manifest = JSON.parse(dec.decode(unzipped["manifest.json"]))
+  if (
+    typeof manifest.version === "number" &&
+    manifest.version > MANIFEST_VERSION
+  ) {
+    throw new Error(
+      `Unsupported archive version ${manifest.version} (this build reads up to ${MANIFEST_VERSION})`,
+    )
+  }
   const nodes: Record<string, NodeYRecord> = JSON.parse(
     dec.decode(unzipped["nodes.json"]),
   )
@@ -122,7 +137,9 @@ export async function importOutlineFromZip(
     if (!existing) {
       const bytes = unzipped[`images/${uuid}`]
       if (bytes) {
-        const blob = new Blob([bytes.buffer as ArrayBuffer], { type: meta.mimeType })
+        const blob = new Blob([bytes.buffer as ArrayBuffer], {
+          type: meta.mimeType,
+        })
         await db.images.put({
           id: uuid,
           blob,
@@ -150,7 +167,14 @@ export async function importOutlineFromZip(
       const newParentId = record.parentId
         ? (idMap.get(record.parentId) ?? null)
         : null
-      nodesMap.set(newId, { ...record, parentId: newParentId })
+      // This write bypasses createNode and updateTitle, so it is the one path
+      // where a hand-edited or corrupt archive could plant an out-of-range or
+      // overlapping mark that would then sync forever.
+      const next: NodeYRecord = { ...record, parentId: newParentId }
+      const marks = normalize(record.titleMarks, record.title?.length ?? 0)
+      if (marks) next.titleMarks = marks
+      else delete next.titleMarks
+      nodesMap.set(newId, next)
     }
   })
 
