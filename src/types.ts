@@ -38,18 +38,37 @@ export interface Segment {
   attributes?: MarkAttributes
 }
 
-// Stored as Y.Map value in the outline Y.Doc
+// Stored as Y.Map value in the outline Y.Doc's "nodes" map.
+//
+// No `title`: the title is CRDT text in the sibling "titles" map
+// (titleFragment.ts), because a plain-object Y.Map value is whole-value
+// last-writer-wins and two people editing one row lost each other's sentence.
+// A Y type cannot live in here either — nested in a plain-object Y.Map value
+// it is silently stored as "".
 export interface NodeYRecord {
   parentId: string | null
-  title: string
   order: number
   collapsed: boolean
   style: NodeStyle
-  titleMarks?: TitleMark[]
   data: Record<string, unknown>
   createdAt: number
   modifiedAt: number
 }
+
+// A record with its title materialised from the fragment. This is what the
+// snapshot layer builds and what every consumer downstream of it — the
+// clipboard, the markdown exporter, the archive — reads. Structurally
+// identical to the record shape that shipped before the titles map, so none of
+// those signatures changed.
+export interface NodeRecord extends NodeYRecord {
+  title: string
+  titleMarks?: TitleMark[]
+}
+
+// nodes.json inside an .olz archive. Deliberately still the pre-fragment
+// shape, so MANIFEST_VERSION stays 2 and an older build can read an archive
+// this one wrote.
+export type ArchiveNodeRecord = NodeRecord
 
 // View model (flattened, passed to React)
 export interface OutletNode {

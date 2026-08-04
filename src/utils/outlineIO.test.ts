@@ -23,7 +23,15 @@ vi.mock("y-dexie", () => ({
   },
 }))
 
-import { db, getNodesMap } from "../store"
+import {
+  db,
+  ensureTitleFragment,
+  getNodesMap,
+  getTitlesMap,
+  titleProjection,
+  writeTitleFromMarks,
+} from "../store"
+import type { NodeRecord, TitleMark } from "../types"
 import { exportOutline, importOutlineFromZip } from "./outlineIO"
 
 // ---------------------------------------------------------------------------
@@ -48,6 +56,7 @@ beforeEach(async () => {
   // --- outlines ---
   const origOutlinesAdd = db.outlines.add.bind(db.outlines)
   const origOutlinesGet = db.outlines.get.bind(db.outlines)
+  const origOutlinesToArray = db.outlines.toArray.bind(db.outlines)
 
   vi.spyOn(db.outlines, "add").mockImplementation(async (item: any) => {
     const doc = item.content instanceof Y.Doc ? item.content : new Y.Doc()
@@ -65,6 +74,16 @@ beforeEach(async () => {
       content: outlineDocMap.get(row.id as string) ?? new Y.Doc(),
     }
   })
+
+  // The importer scans every existing outline's node map to decide whether an
+  // archived id is free, so toArray has to hand back the Y.Docs too.
+  vi.spyOn(db.outlines, "toArray").mockImplementation((async () => {
+    const rows = await origOutlinesToArray()
+    return rows.map((row: any) => ({
+      ...row,
+      content: outlineDocMap.get(row.id as string),
+    }))
+  }) as any)
 
   // --- nodeContents put / get ---
   const origNCPut = db.nodeContents.put.bind(db.nodeContents)
@@ -129,17 +148,52 @@ afterEach(() => {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function makeDoc(
-  nodes: Array<{
-    id: string
-    parentId?: string | null
-    title?: string
-    order?: number
-    collapsed?: boolean
-    style?: Record<string, unknown>
-    titleMarks?: unknown
-  }>,
-): Y.Doc {
+interface SeedNode {
+  id: string
+  parentId?: string | null
+  title?: string
+  order?: number
+  collapsed?: boolean
+  style?: Record<string, unknown>
+  titleMarks?: unknown
+}
+
+/**
+ * An outline as this build stores it: structure on the record, title in a
+ * `Y.XmlFragment` in the sibling map. The exporter reads the fragment, so a
+ * helper that wrote `title` onto the record would leave these tests passing
+ * against an exporter that had gone blind.
+ */
+function makeDoc(nodes: SeedNode[]): Y.Doc {
+  const doc = new Y.Doc()
+  const nodesMap = getNodesMap(doc)
+  for (const n of nodes) {
+    nodesMap.set(n.id, {
+      parentId: n.parentId ?? null,
+      order: n.order ?? 0,
+      collapsed: n.collapsed ?? false,
+      style: (n.style ?? {}) as any,
+      data: {},
+      createdAt: 1_000,
+      modifiedAt: 1_000,
+    })
+    ensureTitleFragment(doc, n.id)
+    writeTitleFromMarks(
+      doc,
+      n.id,
+      n.title ?? "",
+      n.titleMarks as TitleMark[] | undefined,
+    )
+  }
+  return doc
+}
+
+/**
+ * An outline as a build predating the titles map stores it: `title` on the
+ * record, no fragment anywhere. Exporting one of these is the case where a
+ * naive projection writes an archive full of empty strings.
+ */
+function makeLegacyDoc(nodes: SeedNode[]): Y.Doc {
   const doc = new Y.Doc()
   const nodesMap = getNodesMap(doc)
   for (const n of nodes) {
@@ -150,12 +204,30 @@ function makeDoc(
       collapsed: n.collapsed ?? false,
       style: (n.style ?? {}) as any,
       data: {},
-      // The key is set only when present, mirroring the spine's convention
-      // that `titleMarks` is deleted rather than written as undefined.
+      createdAt: 1_000,
+      modifiedAt: 1_000,
       ...(n.titleMarks !== undefined ? { titleMarks: n.titleMarks } : {}),
     } as any)
   }
   return doc
+}
+
+/** What the app's snapshot layer builds: record + title from the fragment. */
+function snapshot(doc: Y.Doc): Map<string, NodeRecord> {
+  const titles = getTitlesMap(doc)
+  const out = new Map<string, NodeRecord>()
+  getNodesMap(doc).forEach((record, id) => {
+    out.set(id, { ...record, ...titleProjection(titles.get(id)) })
+  })
+  return out
+}
+
+function nodesOf(doc: Y.Doc): NodeRecord[] {
+  return Array.from(snapshot(doc).values())
+}
+
+function firstNode(doc: Y.Doc): NodeRecord {
+  return nodesOf(doc)[0]!
 }
 
 async function seedOutline(name: string, doc: Y.Doc): Promise<string> {
@@ -192,7 +264,7 @@ describe("round-trip node fidelity", () => {
     const imported = await db.outlines.get(importedId)
     expect(imported?.name).toBe("My Outline")
 
-    const nodesMap = getNodesMap(imported!.content)
+    const nodesMap = snapshot(imported!.content)
     expect(nodesMap.size).toBe(4)
 
     const titles = Array.from(nodesMap.values())
@@ -226,6 +298,47 @@ describe("round-trip node fidelity", () => {
     ])
   })
 
+  it("gives every imported node a title fragment, empty titles included", async () => {
+    const doc = makeDoc([
+      { id: "a", title: "" },
+      { id: "b", title: "Has text" },
+    ])
+    const outlineId = await seedOutline("Fragments", doc)
+    const importedId = await importOutlineFromZip(
+      await exportOutline(outlineId),
+    )
+
+    const imported = await db.outlines.get(importedId)
+    const titles = getTitlesMap(imported!.content)
+    expect(titles.size).toBe(2)
+    // A node whose title is empty still owns a fragment, or ProseMirror would
+    // be the one to create the <title> the first time the row is focused —
+    // which is the concurrent-creation hazard the whole spine exists to avoid.
+    for (const id of getNodesMap(imported!.content).keys()) {
+      expect(titles.get(id)).toBeDefined()
+    }
+    expect(
+      nodesOf(imported!.content)
+        .map((n) => n.title)
+        .sort(),
+    ).toEqual(["", "Has text"])
+  })
+
+  it("does not leave a legacy title on the imported record", async () => {
+    const doc = makeDoc([{ id: "n1", title: "Fragment only" }])
+    const outlineId = await seedOutline("No mirror", doc)
+    const importedId = await importOutlineFromZip(
+      await exportOutline(outlineId),
+    )
+
+    const imported = await db.outlines.get(importedId)
+    const [record] = Array.from(getNodesMap(imported!.content).values())
+    // The archive carries `title` because the archive is the wire format; the
+    // record must not, or two sources of truth diverge on the next edit.
+    expect("title" in (record as object)).toBe(false)
+    expect("titleMarks" in (record as object)).toBe(false)
+  })
+
   it("preserves styles", async () => {
     const doc = makeDoc([
       {
@@ -240,7 +353,7 @@ describe("round-trip node fidelity", () => {
     const importedId = await importOutlineFromZip(zipBytes)
 
     const imported = await db.outlines.get(importedId)
-    const [, node] = Array.from(getNodesMap(imported!.content).entries())[0]
+    const node = firstNode(imported!.content)
 
     expect(node.style.bold).toBe(true)
     expect(node.style.color).toBe("#ff0000")
@@ -255,13 +368,13 @@ describe("round-trip node fidelity", () => {
     const importedId = await importOutlineFromZip(zipBytes)
 
     const imported = await db.outlines.get(importedId)
-    const [, node] = Array.from(getNodesMap(imported!.content).entries())[0]
+    const node = firstNode(imported!.content)
 
     expect(node.order).toBe(42)
     expect(node.collapsed).toBe(true)
   })
 
-  it("remaps node IDs — originals don't survive", async () => {
+  it("remaps node IDs when the source outline is still present", async () => {
     const originalId = "aaaaaaaa-0000-0000-0000-000000000001"
     const doc = makeDoc([{ id: originalId, title: "Node" }])
     const outlineId = await seedOutline("Remap", doc)
@@ -272,9 +385,47 @@ describe("round-trip node fidelity", () => {
     const imported = await db.outlines.get(importedId)
     const nodesMap = getNodesMap(imported!.content)
 
+    // The id is taken by the outline it was exported from, so this is the
+    // "import a second copy" case: a shared id would mean a shared body Y.Doc,
+    // because db.nodeContents is keyed by node id globally.
     expect(nodesMap.has(originalId)).toBe(false)
     expect(nodesMap.size).toBe(1)
-    expect(Array.from(nodesMap.values())[0].title).toBe("Node")
+    expect(firstNode(imported!.content).title).toBe("Node")
+  })
+
+  it("preserves node IDs when nothing else claims them", async () => {
+    const originalId = "aaaaaaaa-0000-0000-0000-000000000002"
+    const doc = makeDoc([{ id: originalId, title: "Node" }])
+    const outlineId = await seedOutline("Restore", doc)
+
+    const zipBytes = await exportOutline(outlineId)
+    // Restoring a backup, not copying an outline: the source is gone.
+    await db.outlines.delete(outlineId)
+    const importedId = await importOutlineFromZip(zipBytes)
+
+    const imported = await db.outlines.get(importedId)
+    const nodesMap = getNodesMap(imported!.content)
+    expect(nodesMap.has(originalId)).toBe(true)
+    expect(firstNode(imported!.content).title).toBe("Node")
+  })
+
+  it("remaps on the second import even when the first preserved", async () => {
+    const originalId = "aaaaaaaa-0000-0000-0000-000000000003"
+    const outlineId = await seedOutline(
+      "Twice",
+      makeDoc([{ id: originalId, title: "Node" }]),
+    )
+    const zipBytes = await exportOutline(outlineId)
+    await db.outlines.delete(outlineId)
+
+    const firstId = await importOutlineFromZip(zipBytes)
+    const secondId = await importOutlineFromZip(zipBytes)
+
+    const first = await db.outlines.get(firstId)
+    const second = await db.outlines.get(secondId)
+    expect(getNodesMap(first!.content).has(originalId)).toBe(true)
+    // The first import claimed the id; the second must not collide with it.
+    expect(getNodesMap(second!.content).has(originalId)).toBe(false)
   })
 })
 
@@ -360,8 +511,7 @@ describe("content round-trip", () => {
 
     // Find the imported node ID by title
     const imported = await db.outlines.get(importedId)
-    const nodesMap = getNodesMap(imported!.content)
-    const [newNodeId] = Array.from(nodesMap.entries()).find(
+    const [newNodeId] = Array.from(snapshot(imported!.content).entries()).find(
       ([, n]) => n.title === "Has Content",
     )!
 
@@ -466,10 +616,39 @@ describe("image handling", () => {
 // ---------------------------------------------------------------------------
 // titleMarks
 //
-// Import writes records straight into the nodes map, bypassing createNode and
-// updateTitle, so it is the one path where a hand-edited archive could plant a
-// mark that then syncs forever. These pin that `normalize` guards it.
+// Import writes records and title fragments straight into the doc, bypassing
+// createNode, so it is the one path where a hand-edited archive could plant a
+// mark that then syncs forever. The marks in the archive are therefore edited
+// directly here rather than seeded through makeDoc — writeTitleFromMarks
+// normalizes on the way in too, so a seeded archive would already be clean and
+// the test would prove nothing about the importer.
 // ---------------------------------------------------------------------------
+
+const encode = (s: string) => new Uint8Array(new TextEncoder().encode(s))
+
+/** Rebuild an archive with `nodes.json` replaced. */
+function rezip(
+  unzipped: fflate.Unzipped,
+  nodes: Record<string, unknown>,
+): Uint8Array {
+  return fflate.zipSync({
+    ...unzipped,
+    "nodes.json": encode(JSON.stringify(nodes)),
+  } as any)
+}
+
+async function archiveOf(nodes: SeedNode[], name = "Marks") {
+  const outlineId = await seedOutline(name, makeDoc(nodes))
+  const zipBytes = await exportOutline(outlineId)
+  return {
+    outlineId,
+    zipBytes,
+    unzipped: fflate.unzipSync(zipBytes),
+    nodes: JSON.parse(
+      fflate.strFromU8(fflate.unzipSync(zipBytes)["nodes.json"]!),
+    ) as Record<string, any>,
+  }
+}
 
 describe("titleMarks through the zip", () => {
   it("round-trips valid marks", async () => {
@@ -477,80 +656,124 @@ describe("titleMarks through the zip", () => {
       { from: 0, to: 4, bold: true },
       { from: 1, to: 3, color: "var(--color-green)" },
     ]
-    const outlineId = await seedOutline(
-      "Marks",
-      makeDoc([{ id: "n1", title: "Root", titleMarks: marks }]),
-    )
-    const zipBytes = await exportOutline(outlineId)
+    const { zipBytes, nodes } = await archiveOf([
+      { id: "n1", title: "Root", titleMarks: marks },
+    ])
 
-    const unzipped = fflate.unzipSync(zipBytes)
-    const nodesJson = JSON.parse(fflate.strFromU8(unzipped["nodes.json"]))
-    expect(nodesJson["n1"].titleMarks).toEqual(marks)
+    // The exporter flattens the fragment's delta into runs, so overlapping
+    // ranges come back cut into pieces. The rendered result is identical —
+    // toSegments consumes both the same way — but the ranges themselves are
+    // not the ranges that were written, and asserting range identity across a
+    // write/read is the wrong assertion to pin.
+    expect(nodes["n1"].title).toBe("Root")
+    expect(nodes["n1"].titleMarks).toEqual([
+      { bold: true, from: 0, to: 1 },
+      { bold: true, color: "var(--color-green)", from: 1, to: 3 },
+      { bold: true, from: 3, to: 4 },
+    ])
 
     const importedId = await importOutlineFromZip(zipBytes)
     const imported = await db.outlines.get(importedId)
-    const [, node] = Array.from(getNodesMap(imported!.content).entries())[0]
-    expect(node.titleMarks).toEqual(marks)
+    const node = firstNode(imported!.content)
+    expect(node.title).toBe("Root")
+    expect(node.titleMarks).toEqual(nodes["n1"].titleMarks)
   })
 
   it("does not invent the key for an unformatted node", async () => {
-    const outlineId = await seedOutline(
+    const { zipBytes, nodes } = await archiveOf(
+      [{ id: "n1", title: "Plain" }],
       "Plain",
-      makeDoc([{ id: "n1", title: "Plain" }]),
     )
-    const importedId = await importOutlineFromZip(
-      await exportOutline(outlineId),
-    )
+    expect("titleMarks" in nodes["n1"]).toBe(false)
+
+    const importedId = await importOutlineFromZip(zipBytes)
     const imported = await db.outlines.get(importedId)
-    const [, node] = Array.from(getNodesMap(imported!.content).entries())[0]
-    expect("titleMarks" in node).toBe(false)
+    expect("titleMarks" in firstNode(imported!.content)).toBe(false)
   })
 
   it("normalizes hostile marks on import", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    const hostile = [
+    const { unzipped, nodes } = await archiveOf(
+      [{ id: "n1", title: "Hello" }],
+      "Hostile",
+    )
+    nodes["n1"].titleMarks = [
       { from: 0, to: 2, color: "url(https://evil.example)" },
       { from: 3, to: 9999, bold: true },
       { from: 4, to: 1, italic: true },
       { from: 0, to: 5, fontFamily: "Comic Sans" },
       { from: 0, to: 5, code: true },
     ]
-    const outlineId = await seedOutline(
-      "Hostile",
-      makeDoc([{ id: "n1", title: "Hello", titleMarks: hostile }]),
-    )
-    const importedId = await importOutlineFromZip(
-      await exportOutline(outlineId),
-    )
+
+    const importedId = await importOutlineFromZip(rezip(unzipped, nodes))
     const imported = await db.outlines.get(importedId)
-    const [, node] = Array.from(getNodesMap(imported!.content).entries())[0]
+    const node = firstNode(imported!.content)
 
     // The out-of-palette color, the unknown font and the inverted range are
     // gone; the over-long range is clamped to the title.
     expect(node.titleMarks).toEqual([
-      { code: true, from: 0, to: 5 },
-      { bold: true, from: 3, to: 5 },
+      { code: true, from: 0, to: 3 },
+      { bold: true, code: true, from: 3, to: 5 },
     ])
     expect(warn).toHaveBeenCalled()
   })
 
+  it("clamps an out-of-range mark instead of padding the title with newlines", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { unzipped, nodes } = await archiveOf(
+      [{ id: "n1", title: "abc" }],
+      "Clamp",
+    )
+    nodes["n1"].titleMarks = [{ from: 1, to: 99, bold: true }]
+
+    const importedId = await importOutlineFromZip(rezip(unzipped, nodes))
+    const imported = await db.outlines.get(importedId)
+    const node = firstNode(imported!.content)
+
+    // Y.Text.format(1, 98) on a 3-character text pads to 99 characters with 96
+    // newlines. Left unclamped that reaches every device and never washes out.
+    expect(node.title).toBe("abc")
+    expect(node.title).not.toContain("\n")
+    expect(node.titleMarks).toEqual([{ bold: true, from: 1, to: 3 }])
+    expect(warn).toHaveBeenCalled()
+  })
+
+  it("strips an attribute key that is not a schema mark", async () => {
+    const { zipBytes } = await archiveOf([{ id: "n1", title: "Hello" }], "Junk")
+    const importedId = await importOutlineFromZip(zipBytes)
+    const imported = await db.outlines.get(importedId)
+    const [id] = Array.from(getNodesMap(imported!.content).keys())
+
+    // Simulate a foreign writer planting an unknown key AFTER import: the
+    // sanitizer the importer runs is the same one, and this is the shape of
+    // the failure it prevents — ySyncPlugin answers an unknown attribute key
+    // by deleting the entire Y.XmlText on first focus.
+    const text = getTitlesMap(imported!.content)
+      .get(id!)!
+      .get(0) as Y.XmlElement
+    const xmlText = text.get(0) as Y.XmlText
+    xmlText.format(0, 5, { underline: {} })
+    expect(firstNode(imported!.content).title).toBe("Hello")
+
+    const reExportedId = await seedOutline("Junk again", imported!.content)
+    const round = await importOutlineFromZip(await exportOutline(reExportedId))
+    const back = await db.outlines.get(round)
+    expect(firstNode(back!.content).title).toBe("Hello")
+    expect("titleMarks" in firstNode(back!.content)).toBe(false)
+  })
+
   it("drops the key entirely when nothing survives", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    const outlineId = await seedOutline(
+    const { unzipped, nodes } = await archiveOf(
+      [{ id: "n1", title: "Hi" }],
       "Empty",
-      makeDoc([
-        {
-          id: "n1",
-          title: "Hi",
-          titleMarks: [{ from: 9, to: 20, bold: true }],
-        },
-      ]),
     )
-    const importedId = await importOutlineFromZip(
-      await exportOutline(outlineId),
-    )
+    nodes["n1"].titleMarks = [{ from: 9, to: 20, bold: true }]
+
+    const importedId = await importOutlineFromZip(rezip(unzipped, nodes))
     const imported = await db.outlines.get(importedId)
-    const [, node] = Array.from(getNodesMap(imported!.content).entries())[0]
+    const node = firstNode(imported!.content)
+    expect(node.title).toBe("Hi")
     expect("titleMarks" in node).toBe(false)
     expect(warn).toHaveBeenCalled()
   })
@@ -567,9 +790,7 @@ describe("titleMarks through the zip", () => {
       manifest.version = version
       return fflate.zipSync({
         ...unzipped,
-        "manifest.json": new Uint8Array(
-          new TextEncoder().encode(JSON.stringify(manifest)),
-        ),
+        "manifest.json": encode(JSON.stringify(manifest)),
       } as any)
     }
 
@@ -577,5 +798,267 @@ describe("titleMarks through the zip", () => {
       /Unsupported archive version/,
     )
     await expect(importOutlineFromZip(rebuild(1))).resolves.toBeTruthy()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The exporter reads fragments, not records
+// ---------------------------------------------------------------------------
+
+describe("export projects the title fragment", () => {
+  it("writes the fragment's text, not a stale record mirror", async () => {
+    const doc = makeDoc([{ id: "n1", title: "Original" }])
+    const outlineId = await seedOutline("Projection", doc)
+    // Edit the title the way the editor does — through the fragment only.
+    writeTitleFromMarks(doc, "n1", "Edited in the fragment", undefined)
+
+    const unzipped = fflate.unzipSync(await exportOutline(outlineId))
+    const nodes = JSON.parse(fflate.strFromU8(unzipped["nodes.json"]!))
+    expect(nodes["n1"].title).toBe("Edited in the fragment")
+  })
+
+  it("drops marks that were cleared in the fragment", async () => {
+    const doc = makeDoc([
+      {
+        id: "n1",
+        title: "Bolded",
+        titleMarks: [{ from: 0, to: 6, bold: true }],
+      },
+    ])
+    const outlineId = await seedOutline("Cleared", doc)
+    writeTitleFromMarks(doc, "n1", "Bolded", undefined)
+
+    const unzipped = fflate.unzipSync(await exportOutline(outlineId))
+    const nodes = JSON.parse(fflate.strFromU8(unzipped["nodes.json"]!))
+    expect("titleMarks" in nodes["n1"]).toBe(false)
+  })
+
+  it("still exports titles from an outline this build never opened", async () => {
+    // A record written before the titles map existed: `title` on the record,
+    // no fragment. Projecting it blind writes an archive of empty strings —
+    // silent, total loss of the user's text in the app's only backup format.
+    const doc = makeLegacyDoc([
+      {
+        id: "legacy",
+        title: "Written by the old build",
+        titleMarks: [{ from: 0, to: 7, bold: true }],
+      },
+    ])
+    const outlineId = await seedOutline("Legacy", doc)
+
+    const unzipped = fflate.unzipSync(await exportOutline(outlineId))
+    const nodes = JSON.parse(fflate.strFromU8(unzipped["nodes.json"]!))
+    expect(nodes["legacy"].title).toBe("Written by the old build")
+    expect(nodes["legacy"].titleMarks).toEqual([{ from: 0, to: 7, bold: true }])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The migration path, end to end
+//
+// The users' outlines cross into this build through this function and no
+// other. If it is wrong they lose their data, so this asserts the whole thing
+// at once rather than one property at a time.
+// ---------------------------------------------------------------------------
+
+describe("full round trip", () => {
+  const ROOT = "11111111-1111-4111-8111-111111111111"
+  const CHILD = "22222222-2222-4222-8222-222222222222"
+  const LINKER = "33333333-3333-4333-8333-333333333333"
+
+  async function seedRealisticOutline() {
+    const doc = makeDoc([
+      { id: ROOT, title: "Release plan", order: 0 },
+      {
+        id: CHILD,
+        parentId: ROOT,
+        title: "Ship the release by Friday",
+        order: 0,
+        titleMarks: [
+          { from: 9, to: 16, bold: true },
+          { from: 20, to: 26, color: "var(--color-green)", italic: true },
+        ],
+      },
+      {
+        id: LINKER,
+        parentId: ROOT,
+        title: "Notes",
+        order: 1,
+        style: { bold: true },
+      },
+    ])
+
+    // A node-link chip: the body serializes to `node://<id>`, and the id is
+    // stored raw inside the body's own Y.Doc, which the importer never
+    // rewrites. This is the thing a blanket id remap breaks.
+    const body = new Y.Doc()
+    body.getText("content").insert(0, `See [Release plan](node://${ROOT})`)
+    await db.nodeContents.put({ nodeId: LINKER, content: body } as any)
+
+    return seedOutline("Release plan", doc)
+  }
+
+  it("preserves titles, marks, ids and node links into a clean database", async () => {
+    const outlineId = await seedRealisticOutline()
+    const zipBytes = await exportOutline(outlineId)
+
+    // Restoring, not copying: the source outline is gone.
+    await db.outlines.delete(outlineId)
+    await db.nodeContents.clear()
+
+    const importedId = await importOutlineFromZip(zipBytes)
+    const imported = await db.outlines.get(importedId)
+    const nodes = snapshot(imported!.content)
+
+    // 1. Ids survive.
+    expect([...nodes.keys()].sort()).toEqual([ROOT, CHILD, LINKER].sort())
+
+    // 2. Structure survives.
+    expect(nodes.get(ROOT)!.parentId).toBe(null)
+    expect(nodes.get(CHILD)!.parentId).toBe(ROOT)
+    expect(nodes.get(LINKER)!.parentId).toBe(ROOT)
+    expect(nodes.get(LINKER)!.style).toEqual({ bold: true })
+
+    // 3. Titles survive as plain text — not the markup Y.XmlText.toString()
+    //    would have handed the exporter.
+    expect(nodes.get(CHILD)!.title).toBe("Ship the release by Friday")
+    expect(nodes.get(CHILD)!.title).not.toContain("<")
+
+    // 4. Formatting survives, flattened into runs.
+    expect(nodes.get(CHILD)!.titleMarks).toEqual([
+      { bold: true, from: 9, to: 16 },
+      { color: "var(--color-green)", italic: true, from: 20, to: 26 },
+    ])
+
+    // 5. Each title is a live fragment, not a string on the record.
+    const titles = getTitlesMap(imported!.content)
+    for (const id of nodes.keys()) expect(titles.get(id)).toBeDefined()
+
+    // 6. The node-link chip still points at a node that exists.
+    const body = nodeContentDocMap.get(LINKER)
+    const text = body!.getText("content").toString()
+    expect(text).toContain(`node://${ROOT}`)
+    const linkedId = /node:\/\/([0-9a-f-]+)/.exec(text)![1]!
+    expect(nodes.has(linkedId)).toBe(true)
+  })
+
+  it("keeps the second copy separate, at the documented cost of its links", async () => {
+    const outlineId = await seedRealisticOutline()
+    const zipBytes = await exportOutline(outlineId)
+
+    // The source outline is still here, so this is a copy. Ids must move, or
+    // both outlines would share one body Y.Doc per node.
+    const importedId = await importOutlineFromZip(zipBytes)
+    const imported = await db.outlines.get(importedId)
+    const nodes = snapshot(imported!.content)
+
+    expect(nodes.size).toBe(3)
+    for (const id of [ROOT, CHILD, LINKER]) expect(nodes.has(id)).toBe(false)
+
+    // Titles and marks still survive the remap in full.
+    const child = [...nodes.values()].find((n) => n.title.startsWith("Ship"))!
+    expect(child.title).toBe("Ship the release by Friday")
+    expect(child.titleMarks).toEqual([
+      { bold: true, from: 9, to: 16 },
+      { color: "var(--color-green)", italic: true, from: 20, to: 26 },
+    ])
+
+    // Accepted ceiling: the chip inside the copied body still names the
+    // ORIGINAL id, which is not a node of this outline. Rewriting hrefs inside
+    // the content docs is a separate change.
+    const [linkerId] = [...nodes.entries()].find(
+      ([, n]) => n.title === "Notes",
+    )!
+    const text = nodeContentDocMap.get(linkerId)!.getText("content").toString()
+    expect(text).toContain(`node://${ROOT}`)
+    expect(nodes.has(ROOT)).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The archive trust boundary
+// ---------------------------------------------------------------------------
+
+describe("importOutlineFromZip — malformed archives", () => {
+  function rewriteZip(
+    zipBytes: Uint8Array,
+    mutate: (unzipped: fflate.Unzipped) => void,
+  ): Uint8Array {
+    const unzipped = fflate.unzipSync(zipBytes)
+    mutate(unzipped)
+    return fflate.zipSync(unzipped)
+  }
+
+  function withNodes(
+    zipBytes: Uint8Array,
+    mutate: (nodes: Record<string, unknown>) => void,
+  ): Uint8Array {
+    return rewriteZip(zipBytes, (unzipped) => {
+      const nodes = JSON.parse(new TextDecoder().decode(unzipped["nodes.json"]))
+      mutate(nodes)
+      unzipped["nodes.json"] = new TextEncoder().encode(JSON.stringify(nodes))
+    })
+  }
+
+  it("skips a non-object node record instead of aborting the import", async () => {
+    // Every other field in that block was already defensively typed;
+    // `record.parentId` was the one unguarded read, so a single null entry
+    // threw out of the whole import — after createOutline had already run.
+    const doc = makeDoc([
+      { id: "11111111-1111-4111-8111-111111111111", title: "Good" },
+    ])
+    const outlineId = await seedOutline("Trust", doc)
+    const zipBytes = withNodes(await exportOutline(outlineId), (nodes) => {
+      nodes["22222222-2222-4222-8222-222222222222"] = null
+      nodes["33333333-3333-4333-8333-333333333333"] = 42
+      nodes["44444444-4444-4444-8444-444444444444"] = ["not", "a", "record"]
+    })
+
+    const before = (await db.outlines.toArray()).length
+    const importedId = await importOutlineFromZip(zipBytes)
+
+    const imported = await db.outlines.get(importedId)
+    expect(nodesOf(imported!.content).map((n) => n.title)).toEqual(["Good"])
+    expect((await db.outlines.toArray()).length).toBe(before + 1)
+  })
+
+  it("re-roots a node whose parent record was malformed", async () => {
+    // Dropping the bad entry from idMap too is what makes this land as a root
+    // instead of pointing at an id no node in the outline will ever have.
+    const doc = makeDoc([
+      { id: "11111111-1111-4111-8111-111111111111", title: "Orphan" },
+    ])
+    const outlineId = await seedOutline("Trust", doc)
+    const zipBytes = withNodes(await exportOutline(outlineId), (nodes) => {
+      nodes["11111111-1111-4111-8111-111111111111"] = {
+        ...(nodes["11111111-1111-4111-8111-111111111111"] as object),
+        parentId: "22222222-2222-4222-8222-222222222222",
+      }
+      nodes["22222222-2222-4222-8222-222222222222"] = null
+    })
+
+    const importedId = await importOutlineFromZip(zipBytes)
+    const imported = await db.outlines.get(importedId)
+    const [record] = nodesOf(imported!.content)
+    expect(record!.title).toBe("Orphan")
+    expect(record!.parentId).toBeNull()
+  })
+
+  it("leaves no orphan outline behind when the import throws", async () => {
+    const doc = makeDoc([
+      { id: "11111111-1111-4111-8111-111111111111", title: "Good" },
+    ])
+    const outlineId = await seedOutline("Trust", doc)
+    const zipBytes = rewriteZip(await exportOutline(outlineId), (unzipped) => {
+      // Not a Yjs update. Y.applyUpdate throws on it, from step 5 — i.e. well
+      // after createOutline has written the row.
+      unzipped["contents/11111111-1111-4111-8111-111111111111"] = new Uint8Array(
+        [255, 255, 255, 255, 255, 255],
+      )
+    })
+
+    const before = (await db.outlines.toArray()).map((o) => o.id)
+    await expect(importOutlineFromZip(zipBytes)).rejects.toThrow()
+    expect((await db.outlines.toArray()).map((o) => o.id)).toEqual(before)
   })
 })

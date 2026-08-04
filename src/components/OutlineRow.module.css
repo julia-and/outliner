@@ -137,18 +137,85 @@
   opacity: 0.35;
 }
 
-.input {
-  font: inherit;
-  /* `font: inherit` already carries the row's line-height; restated so the
-     height parity with .rowTitle is visible without chasing the shorthand. */
-  line-height: inherit;
-  width: 100%;
-  border: none;
-  background: transparent;
-  color: inherit;
+/* --- Editing (ProseMirror) title -----------------------------------------
+
+   The active row's title is a live ProseMirror view bound to the node's
+   Y.XmlFragment. `@milkdown/crepe/theme/common/style.css` is imported at
+   module scope by EditorView.tsx and drags in prosemirror-view's stylesheet,
+   whose `.ProseMirror { white-space: break-spaces }` is UNSCOPED — a title
+   that wrapped would make the row 56px while the virtualizer still assumed
+   32, so rows would overlap and computeDropTarget would read geometry that is
+   wrong by a growing offset.
+
+   The class is doubled on purpose: (0,2,0) beats `.ProseMirror` whatever the
+   stylesheet order turns out to be, and CSS-module ordering across a lazily
+   imported theme is not something to bet a layout on. */
+.pmTitle.pmTitle {
+  flex: 1;
+  min-width: 0;
+  /* The same strut as .rowTitle. This, not the content, is what fixes the
+     row at 24px + 4px padding above and below. */
+  line-height: 24px;
+  /* `pre`, not `nowrap`: nowrap collapses runs of spaces, so typing two
+     spaces in a row would silently lose one. */
+  white-space: pre;
+  /* `auto`, not `hidden`: the caret has to be able to scroll past the right
+     edge. Ellipsis is impossible on an edit surface — that is why
+     text-overflow lives on the static branch only. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-overflow: clip;
   outline: none;
-  padding: 0;
-  margin: 0;
+  /* The parity killer. A classic (non-overlay) horizontal scrollbar is ~15px
+     and takes the row from 32px to ~47px on Windows and Linux. */
+  scrollbar-width: none;
+}
+
+.pmTitle.pmTitle::-webkit-scrollbar {
+  display: none;
+}
+
+/* Same reason as .segment: an inline box computes its half-leading from its
+   own font metrics, so a mark that changes the family or size would stretch
+   the line box if it inherited the row's 24px. */
+.pmTitle.pmTitle > * {
+  line-height: 1;
+}
+
+.pmTitle.pmTitle code {
+  font-family: "Fira Code", Menlo, Monaco, "Courier New", Courier, monospace;
+  font-size: 0.9em;
+  line-height: 1;
+  background: var(--bg-hover);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+
+/* Row-level strikethrough. It cannot live on .row: `text-decoration` is
+   inherited by every descendant inline box and a descendant cannot switch it
+   off, which is exactly what a `strikethrough: false` mark has to do. The
+   static branch solves that by deciding per segment; here the notStrikethrough
+   mark's own span (titleSchema.ts renders it as
+   `<span style="text-decoration:none">`) is promoted to an inline-block, which
+   starts a new decoration context and so does escape the line. */
+.pmStruck.pmStruck {
+  text-decoration: line-through;
+}
+
+.pmStruck.pmStruck span[style*="text-decoration"] {
+  display: inline-block;
+  text-decoration: none;
+}
+
+.pmTitle.pmTitle [data-placeholder]::before {
+  content: attr(data-placeholder);
+  color: var(--text-secondary);
+  font-weight: 400;
+  /* float + zero height keeps the placeholder out of the line box, so an
+     empty title measures exactly as tall as a full one. */
+  float: left;
+  height: 0;
+  pointer-events: none;
 }
 
 /* --- Formatted (non-editing) title ---------------------------------------

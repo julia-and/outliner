@@ -1,4 +1,4 @@
-import { NodeYRecord } from "../types"
+import { NodeRecord } from "../types"
 
 // Structural type for ProseMirror node JSON (what yDocToProsemirrorJSON
 // returns and Node.fromJSON accepts).
@@ -87,11 +87,11 @@ function joinBlocks(blocks: Block[]): string {
 // corrupt subsequent output.
 export async function subtreeToMarkdown(
   rootId: string,
-  nodesMap: Map<string, NodeYRecord>,
+  nodesMap: Map<string, NodeRecord>,
   getContentJSON: (nodeId: string) => Promise<PMJson | null>,
   serialize: (json: PMJson) => string,
 ): Promise<string> {
-  const childMap = new Map<string | null, [string, NodeYRecord][]>()
+  const childMap = new Map<string | null, [string, NodeRecord][]>()
   for (const [id, node] of nodesMap) {
     const key = node.parentId
     if (!childMap.has(key)) childMap.set(key, [])
@@ -129,7 +129,10 @@ export async function subtreeToMarkdown(
     }
 
     const blocks: Block[] = [
-      { kind: "heading", text: "#".repeat(level) + " " + escapeTitle(node.title) },
+      {
+        kind: "heading",
+        text: "#".repeat(level) + " " + escapeTitle(node.title),
+      },
     ]
     if (content) blocks.push({ kind: "content", text: content })
     for (const childId of childIds) {

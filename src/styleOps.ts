@@ -1,6 +1,7 @@
 import * as Y from "yjs"
 import { NodeYRecord, NodeStyle } from "./types"
 import { getNodesMap } from "./nodeOps"
+import { clearTitleMarks } from "./titleFragment"
 
 function mergeStyle(
   current: NodeStyle | undefined,
@@ -25,22 +26,12 @@ export interface StyleUpdateOptions {
   clearMarks?: boolean
 }
 
-// Returns the node with the style patch applied, and `titleMarks` stripped
-// when asked. The key is deleted rather than set to undefined so the Y.Map
-// value stays clean.
 function nextRecord(
   node: NodeYRecord,
   style: Partial<NodeStyle>,
   modifiedAt: number,
-  clearMarks: boolean,
 ): NodeYRecord {
-  const merged: NodeYRecord = {
-    ...node,
-    style: mergeStyle(node.style, style),
-    modifiedAt,
-  }
-  if (clearMarks) delete merged.titleMarks
-  return merged
+  return { ...node, style: mergeStyle(node.style, style), modifiedAt }
 }
 
 export function updateStyle(
@@ -52,10 +43,12 @@ export function updateStyle(
   const nodesMap = getNodesMap(doc)
   const node = nodesMap.get(id)
   if (!node) return
-  nodesMap.set(
-    id,
-    nextRecord(node, style, Date.now(), options?.clearMarks === true),
-  )
+  // The marks live in the title fragment now, so clearing them is a second
+  // write — kept in one transaction with the style so undo takes both back.
+  doc.transact(() => {
+    nodesMap.set(id, nextRecord(node, style, Date.now()))
+    if (options?.clearMarks === true) clearTitleMarks(doc, id)
+  })
 }
 
 export function updateStyleRecursive(
@@ -73,11 +66,18 @@ export function updateStyleRecursive(
     childMap.set(n.parentId, list)
   }
   const now = Date.now()
+  // `parentId` is whole-record LWW, so a merge can genuinely produce
+  // A.parent = B alongside B.parent = A (two peers dragging each other's node).
+  // Without `seen` this walk never terminates. See getAncestors' CYCLE NOTE.
+  const seen = new Set<string>()
   doc.transact(() => {
     const apply = (nodeId: string) => {
+      if (seen.has(nodeId)) return
+      seen.add(nodeId)
       const node: NodeYRecord | undefined = nodesMap.get(nodeId)
       if (!node) return
-      nodesMap.set(nodeId, nextRecord(node, style, now, clearMarks))
+      nodesMap.set(nodeId, nextRecord(node, style, now))
+      if (clearMarks) clearTitleMarks(doc, nodeId)
       const children = childMap.get(nodeId) ?? []
       for (const childId of children) apply(childId)
     }

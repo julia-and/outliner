@@ -283,9 +283,7 @@ const Editor = ({
     let active = true
     provider.whenLoaded.then(async () => {
       if (!active) return
-      await preCacheImagesFromText(
-        doc.getXmlFragment("prosemirror").toString(),
-      )
+      await preCacheImagesFromText(doc.getXmlFragment("prosemirror").toString())
       if (active) setLoaded(true)
     })
     return () => {
@@ -347,7 +345,6 @@ interface EditorViewProps {
   activeId: string | null
   activeNode: OutletNode | null
   ancestors: { id: string; title: string }[]
-  updateTitle: (id: string, title: string) => void
   updateStyle: (id: string, style: Partial<NodeStyle>) => void
   onNavigate: (id: string) => void
   getTemplates?: () => TemplateRow[]
@@ -360,7 +357,6 @@ export const EditorView = ({
   activeId,
   activeNode,
   ancestors,
-  updateTitle,
   updateStyle,
   onNavigate,
   getTemplates,
@@ -405,9 +401,13 @@ export const EditorView = ({
       }}
     >
       <Breadcrumbs ancestors={ancestors} onNavigate={onNavigate} />
+      {/* The header writes the title straight into its Y.XmlFragment, the same
+          one the outline row is bound to — two live views over one fragment
+          stay in sync, so there is no title callback to thread through here
+          any more. `outlineDoc` is what it needs instead. */}
       <NoteHeader
         node={activeNode}
-        onUpdateTitle={updateTitle}
+        outlineDoc={outlineDoc}
         onUpdateStyle={updateStyle}
         syncStyle={options.syncTitleStyle}
       />

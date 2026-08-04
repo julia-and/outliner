@@ -138,7 +138,7 @@ describe("FormatPanel", () => {
     expect(onSetColor).toHaveBeenCalledExactlyOnceWith(undefined, false)
   })
 
-  it("keeps focus in the title input when a format button is pressed", async () => {
+  it("keeps focus in the title editor when a format button is pressed", async () => {
     const user = userEvent.setup()
     renderWithI18n(
       <>
@@ -152,6 +152,65 @@ describe("FormatPanel", () => {
     await user.click(screen.getByRole("button", { name: "Bold" }))
 
     expect(document.activeElement).toBe(input)
+  })
+
+  it("cancels mousedown on the buttons and only on the buttons", () => {
+    // Both halves matter. On a button, letting the mousedown through blurs the
+    // contenteditable, ProseMirror dispatches a selection transaction and
+    // storedMarks is null before the command runs — "bold, then type" does
+    // nothing. On the container it would swallow the mousedown that opens the
+    // template <select>, which is how that regression got shipped once.
+    const { container } = renderWithI18n(
+      <FormatPanel
+        {...baseProps}
+        templates={[]}
+        onSetDefaultChildTemplate={vi.fn()}
+      />,
+    )
+    const fire = (el: Element) =>
+      !el.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+      )
+
+    expect(fire(screen.getByRole("button", { name: "Bold" }))).toBe(true)
+    expect(fire(screen.getByRole("button", { name: "Clear all" }))).toBe(true)
+    expect(fire(screen.getByRole("button", { name: "Text color: Blue" }))).toBe(
+      true,
+    )
+    expect(fire(screen.getByRole("combobox"))).toBe(false)
+    expect(fire(container.firstElementChild!)).toBe(false)
+  })
+
+  it("stays on the text layer for a plain click and names the row layer for Shift", () => {
+    // With a title editor mounted, selectionAttributes is always defined —
+    // `{}` for a caret carrying no formatting. The recursive flag is the only
+    // thing that says "the row and its children", and it is what the caller
+    // switches layers on, so the panel has to report it faithfully.
+    renderWithI18n(<FormatPanel {...baseProps} selectionAttributes={{}} />)
+
+    const code = screen.getByRole("button", { name: "Inline code" })
+    expect((code as HTMLButtonElement).disabled).toBe(false)
+    expect(
+      screen.getByText("Formatting applies to the selected text"),
+    ).toBeTruthy()
+  })
+
+  it("says it is editing the row when no title editor is mounted", () => {
+    renderWithI18n(<FormatPanel {...baseProps} />)
+
+    expect(screen.getByText("Hold Shift to apply to children")).toBeTruthy()
+    const code = screen.getByRole("button", { name: "Inline code" })
+    expect((code as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it("passes recursive=false through Clear all on a plain click", async () => {
+    const user = userEvent.setup()
+    const onClearFormat = vi.fn()
+    renderWithI18n(<FormatPanel {...baseProps} onClearFormat={onClearFormat} />)
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }))
+
+    expect(onClearFormat).toHaveBeenCalledExactlyOnceWith(false)
   })
 
   it("passes the recursive flag through Clear all", async () => {

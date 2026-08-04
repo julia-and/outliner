@@ -5,16 +5,16 @@ import {
   escapeTitle,
 } from "./markdownExport"
 import type { PMJson } from "./markdownExport"
-import type { NodeYRecord } from "../types"
+import type { NodeRecord } from "../types"
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 function makeNodesMap(
-  nodes: Array<{ id: string } & Partial<NodeYRecord>>,
-): Map<string, NodeYRecord> {
-  const map = new Map<string, NodeYRecord>()
+  nodes: Array<{ id: string } & Partial<NodeRecord>>,
+): Map<string, NodeRecord> {
+  const map = new Map<string, NodeRecord>()
   let order = 0
   for (const { id, ...rest } of nodes) {
     map.set(id, {
@@ -42,10 +42,9 @@ function paragraphDoc(text: string): PMJson {
 // Minimal serializer: paragraphs → text, headings → #-prefixed lines.
 function stubSerialize(json: PMJson): string {
   const renderBlock = (node: PMJson): string => {
-    const text = (node.content ?? [])
-      .map((n: PMJson) => n.text ?? "")
-      .join("")
-    if (node.type === "heading") return "#".repeat(node.attrs.level) + " " + text
+    const text = (node.content ?? []).map((n: PMJson) => n.text ?? "").join("")
+    if (node.type === "heading")
+      return "#".repeat(node.attrs.level) + " " + text
     return text
   }
   return (json.content ?? []).map(renderBlock).join("\n\n")
@@ -278,9 +277,7 @@ describe("transformContent", () => {
       ],
     }
     transformContent(json, 0)
-    expect(json.content[0].content).toEqual([
-      { type: "text", text: "My node" },
-    ])
+    expect(json.content[0].content).toEqual([{ type: "text", text: "My node" }])
   })
 
   it("falls back to nodeId, drops node_link when both empty", () => {

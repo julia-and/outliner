@@ -11,14 +11,23 @@ import { OutlineSwitcher } from "./components/OutlineSwitcher"
 import { CommandPalette } from "./components/CommandPalette"
 import { TemplateManager } from "./components/TemplateManager"
 import { ErrorBoundary } from "./components/ErrorBoundary"
-import { db, getActiveOutlineId, setActiveOutlineId, createOutline, getNodesMap, getAncestors, updateStyle, consumeIsJustCreated } from "./store"
+import {
+  db,
+  getActiveOutlineId,
+  setActiveOutlineId,
+  createOutline,
+  getAncestors,
+  updateStyle,
+  consumeIsJustCreated,
+} from "./store"
 import { WelcomeScreen } from "./components/WelcomeScreen"
-import { NodeYRecord } from "./types"
 
 export const App = ({ initPromise }: { initPromise: Promise<boolean> }) => {
   const [ready, setReady] = useState(false)
   const [needsSetup, setNeedsSetup] = useState(false)
-  const [activeOutlineId, setActiveOutlineIdState] = useState<string | null>(null)
+  const [activeOutlineId, setActiveOutlineIdState] = useState<string | null>(
+    null,
+  )
   const [updateAvailable, setUpdateAvailable] = useState(false)
 
   useEffect(() => {
@@ -65,7 +74,11 @@ export const App = ({ initPromise }: { initPromise: Promise<boolean> }) => {
   if (!ready) {
     return (
       <SplitLayout
-        left={<div style={{ padding: "20px", color: "var(--text-secondary)" }}><Trans>Loading…</Trans></div>}
+        left={
+          <div style={{ padding: "20px", color: "var(--text-secondary)" }}>
+            <Trans>Loading…</Trans>
+          </div>
+        }
         right={null}
       />
     )
@@ -91,24 +104,26 @@ export const App = ({ initPromise }: { initPromise: Promise<boolean> }) => {
 // editor and the user can keep working on a stale bundle indefinitely.
 // Users who dismiss this banner get the new build on their next page load.
 const UpdateBanner = ({ onUpdate }: { onUpdate: () => void }) => (
-  <div style={{
-    position: "fixed",
-    bottom: "16px",
-    left: "50%",
-    transform: "translateX(-50%)",
-    background: "var(--bg-primary)",
-    border: "1px solid var(--border)",
-    borderRadius: "8px",
-    padding: "10px 16px",
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
-    boxShadow: "0 4px 12px var(--popover-shadow)",
-    fontSize: "13px",
-    color: "var(--text-primary)",
-    zIndex: 9999,
-    whiteSpace: "nowrap",
-  }}>
+  <div
+    style={{
+      position: "fixed",
+      bottom: "16px",
+      left: "50%",
+      transform: "translateX(-50%)",
+      background: "var(--bg-primary)",
+      border: "1px solid var(--border)",
+      borderRadius: "8px",
+      padding: "10px 16px",
+      display: "flex",
+      alignItems: "center",
+      gap: "12px",
+      boxShadow: "0 4px 12px var(--popover-shadow)",
+      fontSize: "13px",
+      color: "var(--text-primary)",
+      zIndex: 9999,
+      whiteSpace: "nowrap",
+    }}
+  >
     <Trans>A new version is available.</Trans>
     <button
       onClick={onUpdate}
@@ -143,10 +158,15 @@ const OutlineLoader = ({
   const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
-    if (!doc) { setLoaded(false); return }
+    if (!doc) {
+      setLoaded(false)
+      return
+    }
     const provider = DexieYProvider.load(doc, { gracePeriod: 1000 })
     let active = true
-    provider.whenLoaded.then(() => { if (active) setLoaded(true) })
+    provider.whenLoaded.then(() => {
+      if (active) setLoaded(true)
+    })
     return () => {
       active = false
       setLoaded(false)
@@ -166,7 +186,11 @@ const OutlineLoader = ({
       <SplitLayout
         outlineSwitcher={switcher}
         templateManager={<TemplateManager />}
-        left={<div style={{ padding: "20px", color: "var(--text-secondary)" }}><Trans>Loading…</Trans></div>}
+        left={
+          <div style={{ padding: "20px", color: "var(--text-secondary)" }}>
+            <Trans>Loading…</Trans>
+          </div>
+        }
         right={null}
       />
     )
@@ -191,29 +215,63 @@ const OutlineWorkspace = ({
   onSelectOutline: (id: string) => void
 }) => {
   const isNewRef = useRef(consumeIsJustCreated(outlineId))
-  const templatesData = useLiveQuery(() => db.templates.orderBy("createdAt").toArray(), [])
+  const templatesData = useLiveQuery(
+    () => db.templates.orderBy("createdAt").toArray(),
+    [],
+  )
   const templates = useMemo(() => templatesData ?? [], [templatesData])
-  const templatesById = useMemo(() => new Map(templates.map((t) => [t.id, t])), [templates])
-  const getTemplateContent = useCallback((id: string) => templatesById.get(id)?.content, [templatesById])
+  const templatesById = useMemo(
+    () => new Map(templates.map((t) => [t.id, t])),
+    [templates],
+  )
+  const getTemplateContent = useCallback(
+    (id: string) => templatesById.get(id)?.content,
+    [templatesById],
+  )
   const getTemplates = useCallback(() => templates, [templates])
 
   const outlineContainerRef = useRef<HTMLDivElement>(null)
-  const focusOutline = useCallback(() => outlineContainerRef.current?.focus(), [])
-  const focusEditor = useCallback(() => document.querySelector<HTMLElement>(".ProseMirror")?.focus(), [])
+  const focusOutline = useCallback(
+    () => outlineContainerRef.current?.focus(),
+    [],
+  )
+  // Scoped to the note pane. The outline is `left` in SplitLayout, i.e. earlier
+  // in document order, so a bare ".ProseMirror" now finds the *title* editor of
+  // whichever row is active and `nav.focus-editor` focuses the title instead of
+  // the note.
+  const focusEditor = useCallback(
+    () =>
+      document
+        .querySelector<HTMLElement>(".editor-inner .ProseMirror")
+        ?.focus(),
+    [],
+  )
 
-  const outline = useOutline(outlineDoc, isNewRef.current, getTemplateContent, focusEditor)
+  const outline = useOutline(
+    outlineDoc,
+    isNewRef.current,
+    getTemplateContent,
+    focusEditor,
+  )
   const getNodes = useCallback(() => outline.nodes, [outline.nodes])
-  const activeNode = outline.nodes.find((n) => n.id === outline.activeId) ?? null
-  const nodesMap = useMemo(() => getNodesMap(outlineDoc) as Y.Map<NodeYRecord>, [outlineDoc])
+  const activeNode =
+    outline.nodes.find((n) => n.id === outline.activeId) ?? null
+  // The snapshot, not the Y.Map: the records hold no title any more, and keying
+  // the memo on the Y.Map (a stable reference) also left breadcrumbs stale
+  // after a rename.
   const ancestors = useMemo(
-    () => (outline.activeId ? getAncestors(nodesMap, outline.activeId) : []),
-    [nodesMap, outline.activeId],
+    () =>
+      outline.activeId ? getAncestors(outline.nodeMap, outline.activeId) : [],
+    [outline.nodeMap, outline.activeId],
   )
 
   return (
     <SplitLayout
       outlineSwitcher={
-        <OutlineSwitcher activeOutlineId={outlineId} onSelect={onSelectOutline} />
+        <OutlineSwitcher
+          activeOutlineId={outlineId}
+          onSelect={onSelectOutline}
+        />
       }
       templateManager={<TemplateManager />}
       left={
@@ -224,10 +282,10 @@ const OutlineWorkspace = ({
           mode={outline.mode}
           setActiveId={outline.setActiveId}
           setMode={outline.setMode}
-          updateTitle={outline.updateTitle}
           handleKeyDown={outline.handleKeyDown}
           handlePasteEvent={outline.handlePasteEvent}
           stopCapturing={outline.stopCapturing}
+          undoManager={outline.undoManager}
           templates={templates}
           containerRef={outlineContainerRef}
         />
@@ -238,7 +296,6 @@ const OutlineWorkspace = ({
             activeId={outline.activeId}
             activeNode={activeNode}
             ancestors={ancestors}
-            updateTitle={outline.updateTitle}
             updateStyle={(id, style) => updateStyle(outlineDoc, id, style)}
             onNavigate={outline.setActiveId}
             getTemplates={getTemplates}

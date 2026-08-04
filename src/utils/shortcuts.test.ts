@@ -106,9 +106,63 @@ describe("matchesBinding", () => {
     ).toBe(false)
   })
 
-  it("key match is case-sensitive", () => {
-    const binding: KeyBinding = { key: "i" }
-    expect(matchesBinding(makeEvent("I"), binding)).toBe(false)
+  // The browser puts the SHIFTED character in `e.key`, so every Shift chord in
+  // SHORTCUT_DEFS used to miss: Cmd+Shift+Z arrived as "Z", Cmd+Shift+S as "S",
+  // Cmd+Shift+; as ":". A missed chord is not a no-op — nothing calls
+  // preventDefault, so the browser runs its own native redo against the
+  // title's contentEditable and mutates the DOM behind ProseMirror's back.
+  it("matches a shifted letter against its unshifted binding", () => {
+    const redo: KeyBinding = { key: "z", cmd: true, shift: true }
+    expect(
+      matchesBinding(
+        makeEvent("Z", { metaKey: true, ctrlKey: true, shiftKey: true }),
+        redo,
+      ),
+    ).toBe(true)
+  })
+
+  it("matches a shifted punctuation key against its unshifted binding", () => {
+    const datetime: KeyBinding = { key: ";", cmd: true, shift: true }
+    expect(
+      matchesBinding(
+        makeEvent(":", { metaKey: true, ctrlKey: true, shiftKey: true }),
+        datetime,
+      ),
+    ).toBe(true)
+  })
+
+  it("still requires the shift modifier itself to agree", () => {
+    // Case-insensitivity must not turn Shift+I into Edit-title. Only the
+    // character comparison relaxed; the modifier comparison did not.
+    const edit: KeyBinding = { key: "i" }
+    expect(matchesBinding(makeEvent("I", { shiftKey: true }), edit)).toBe(false)
+  })
+
+  it("survives caps lock", () => {
+    // Uppercase with shift released is exactly the caps-lock case.
+    expect(matchesBinding(makeEvent("I"), { key: "i" })).toBe(true)
+  })
+
+  it("leaves multi-character keys alone", () => {
+    expect(matchesBinding(makeEvent("ArrowUp"), { key: "arrowup" })).toBe(false)
+  })
+
+  it("every shipped shift chord matches the event a browser sends", () => {
+    // Regression net over the table itself, so a new Shift binding cannot be
+    // added in the broken shape.
+    const shifted: Record<string, string> = { ";": ":" }
+    for (const def of SHORTCUT_DEFS) {
+      const b = def.defaultBinding
+      if (!b.shift || b.key.length !== 1) continue
+      const key = shifted[b.key] ?? b.key.toUpperCase()
+      const e = makeEvent(key, {
+        metaKey: !!b.cmd,
+        ctrlKey: !!b.cmd,
+        shiftKey: true,
+        altKey: !!b.alt,
+      })
+      expect([def.id, matchesBinding(e, b)]).toEqual([def.id, true])
+    }
   })
 })
 
@@ -244,6 +298,13 @@ describe("modesOf", () => {
     }
   })
 
+  it("reports undo and redo in both modes", () => {
+    // They were nav-only, which left Cmd+Z dead while a title was being
+    // edited. A rebind must now clash with the insert-mode shortcuts too.
+    expect(modesOf("node.undo")).toEqual(["nav", "insert"])
+    expect(modesOf("node.redo")).toEqual(["nav", "insert"])
+  })
+
   it("returns no modes for an unknown id", () => {
     expect(modesOf("nope")).toEqual([])
   })
@@ -308,6 +369,18 @@ describe("setBinding / resetBinding", () => {
     setBinding("nav.up", { key: "w" })
     resetBinding("nav.up")
     expect(getBindings()["nav.up"]).toEqual({ key: "ArrowUp" })
+  })
+
+  it("stores a captured chord unshifted", () => {
+    // The capture UI hands over a raw `e.key`, so ⌘⇧S arrives as "S". Storing
+    // it that way would make findConflict and formatBinding disagree with
+    // every default in the table.
+    setBinding("nav.up", { key: "S", cmd: true, shift: true })
+    expect(getBindings()["nav.up"]).toEqual({
+      key: "s",
+      cmd: true,
+      shift: true,
+    })
   })
 
   it("reset on an unset binding is a no-op", () => {

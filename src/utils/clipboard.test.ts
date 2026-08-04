@@ -6,16 +6,16 @@ import {
   parseClipboard,
 } from "./clipboard"
 import type { ClipboardNode, ClipboardPayload } from "./clipboard"
-import type { NodeYRecord, TitleMark } from "../types"
+import type { NodeRecord, TitleMark } from "../types"
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 function makeNodesMap(
-  nodes: Array<{ id: string } & Partial<NodeYRecord>>,
-): Map<string, NodeYRecord> {
-  const map = new Map<string, NodeYRecord>()
+  nodes: Array<{ id: string } & Partial<NodeRecord>>,
+): Map<string, NodeRecord> {
+  const map = new Map<string, NodeRecord>()
   for (const { id, ...rest } of nodes) {
     map.set(id, {
       parentId: null,
@@ -30,7 +30,7 @@ function makeNodesMap(
   return map
 }
 
-function leaf(title: string, style: NodeYRecord["style"] = {}): ClipboardNode {
+function leaf(title: string, style: NodeRecord["style"] = {}): ClipboardNode {
   return { title, style, children: [] }
 }
 
@@ -115,7 +115,7 @@ describe("buildClipboardPayload", () => {
   })
 
   it("falls back to empty style when node style is falsy", () => {
-    const map = new Map<string, NodeYRecord>()
+    const map = new Map<string, NodeRecord>()
     map.set("a", {
       parentId: null,
       title: "X",

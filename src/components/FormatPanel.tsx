@@ -20,11 +20,15 @@ interface FormatPanelProps {
   nodeStyle: NodeStyle
   hasChildren: boolean
   /**
-   * Merged attributes of the live title selection, or `undefined` when there
-   * is no range. Presence is what tells the panel which layer it is editing:
-   * with a range the actions write a TitleMark, without one they write the
-   * row's NodeStyle. `{}` therefore means "a range is selected and it carries
-   * no formatting" — very different from `undefined`.
+   * Merged attributes of the live title selection, or `undefined` when the row
+   * has no title editor mounted. Presence is what tells the panel which layer
+   * a plain click edits: with an editor the actions write a mark on the
+   * selection (or arm `storedMarks` at a collapsed caret), without one they
+   * write the row's NodeStyle. `{}` therefore means "there is a selection and
+   * it carries no formatting" — very different from `undefined`.
+   *
+   * Shift+click is the row-and-children layer either way; that is the only
+   * thing Shift has ever meant here.
    */
   selectionAttributes?: MarkAttributes
   onToggle: (key: ToggleKey, recursive: boolean) => void
@@ -43,10 +47,13 @@ interface FormatPanelProps {
   onSetDefaultChildTemplate?: (id: string | null) => void
 }
 
-// Keeps the click from moving focus out of the title input, which would drop
-// the DOM selection the marks are applied to. It goes on the buttons one by
-// one and never on the panel: on the container it would also swallow the
-// mousedown that opens the template <select>.
+// Keeps the click from moving focus out of the title editor. Without it the
+// contenteditable blurs, ProseMirror's selectionchange handling dispatches a
+// selection transaction, and `storedMarks` is null by the time the command
+// runs — so "bold, then type" silently does nothing.
+//
+// It goes on the buttons one by one and never on the panel: on the container
+// it would also swallow the mousedown that opens the template <select>.
 const keepFocus = (e: MouseEvent) => e.preventDefault()
 
 export const FormatPanel = ({

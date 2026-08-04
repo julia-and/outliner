@@ -1,3 +1,18 @@
+// Outline-level keyboard dispatch.
+//
+// In insert mode the active row is a live ProseMirror over the title's
+// Y.XmlFragment, and PM's own keymap gets the keystroke first. PM calls
+// `preventDefault` but never `stopPropagation`, and this dispatch is reached
+// from a React handler on an ancestor container, so the container's onKeyDown
+// must bail on `e.defaultPrevented` — otherwise every chord PM owns fires
+// twice. The chords PM owns while a view is mounted are Enter, Escape, Tab,
+// Shift-Tab, the arrows at a text boundary, Mod-b/i/Shift-s/e, Mod-z /
+// Mod-Shift-z / Mod-y, Mod-u, and the date/time chords.
+//
+// The INSERT_HANDLERS entries for those chords are therefore *fallbacks*, for
+// the window where no view is mounted (the virtualizer can scroll the active
+// row out, §9.2 of the plan). They still claim the chord so it cannot fall
+// through to the browser.
 import * as Y from "yjs"
 import {
   addSibling,
@@ -8,43 +23,35 @@ import {
   moveNode,
   indentNode,
   outdentNode,
-  updateTitle,
   updateStyle,
-  setTitleAndMarks,
 } from "../store"
 import { getBindings, matchesBinding, KeyBinding } from "../utils/shortcuts"
-import { currentDateString, currentTimeString } from "../utils/dateTime"
-import { NodeYRecord, OutletNode, MarkAttributes, TitleMark } from "../types"
-import { applyMark, queryRange } from "../titleMarks"
-import { getTitleSelection, clearPendingTitleEdit } from "../titleSelection"
+import { NodeRecord, OutletNode } from "../types"
 import {
   buildClipboardPayload,
   payloadToHtml,
   payloadToPlainText,
 } from "../utils/clipboard"
 
-// What insert mode was entered on. Marks travel with the title: restoring the
-// text alone would leave the previous run's marks pointing into it.
-export interface OriginalTitleSnapshot {
-  title: string
-  marks: TitleMark[] | undefined
-}
-
 export interface OutlineKeyContext {
   e: React.KeyboardEvent | KeyboardEvent
   doc: Y.Doc
   nodes: OutletNode[]
-  nodeMap: Map<string, NodeYRecord>
+  /** The materialised snapshot, not the Y map: titles live in a sibling map. */
+  nodeMap: Map<string, NodeRecord>
   activeId: string | null
   idx: number // index of active node in nodes[], or -1
   setActive: (id: string) => void
+  /**
+   * `forId` is accepted and ignored. It used to say which row to snapshot
+   * the pre-edit title of, and Escape no longer restores anything, but
+   * OutlineView still passes it.
+   */
   setMode: (m: "nav" | "insert", forId?: string) => void
   undo: () => void
   redo: () => void
   focusEditor?: () => void
   getTemplateContent?: (id: string) => string | undefined
-  // Carries the title-on-entry into insert mode; insert.cancel restores it.
-  originalTitleRef: { current: OriginalTitleSnapshot | null }
   // Closes the undo manager's current capture group. The UndoManager merges
   // by elapsed time only (captureTimeout 500), so without this a format lands
   // in the same undo step as whatever the user typed a moment earlier.
@@ -103,70 +110,33 @@ function isRowStyleKey(key: FormatKey): key is RowStyleKey {
 }
 
 /**
- * The rule: a live selection with a real range formats that range as a
- * TitleMark; anything else formats the row as a NodeStyle, exactly as before.
+ * Row-level formatting: toggle the whole row's NodeStyle.
  *
- * The selection comes from the module-level ref in titleSelection.ts, which is
- * guarded on both node id and title — a remote record arriving between the
- * selection and the keypress would otherwise land the mark on different words,
- * in range, with no clamp and no warning.
+ * The range half of this used to live here, reading a module-level selection
+ * ref captured off an <input>. It is gone. A mounted title view has a real
+ * selection *and* `storedMarks`, so `toggleTitleMark` in the view's keymap
+ * owns Mod-b/i/Shift-s/e whenever a view exists, and this never sees those
+ * chords (PM has already set `defaultPrevented`).
+ *
+ * What is left is the nav-mode meaning, plus the fallback for insert mode with
+ * no view mounted — where there is no caret to hang a mark on, so the row
+ * style is the only thing left to toggle.
  */
 function toggleFormat(ctx: OutlineKeyContext, key: FormatKey): void {
   if (!ctx.activeId) return
+  // `code` exists only as a range mark — NodeStyle has no such field — so
+  // without a view there is nothing it could toggle.
+  if (!isRowStyleKey(key)) return
   const record = ctx.nodeMap.get(ctx.activeId)
   if (!record) return
-
-  const rowOn = isRowStyleKey(key) && record.style?.[key] === true
-  const selection = getTitleSelection(ctx.activeId, record.title)
-
-  if (selection && selection.from !== selection.to) {
-    const from = Math.min(selection.from, selection.to)
-    const to = Math.max(selection.from, selection.to)
-    const current = queryRange(record.titleMarks, from, to)[key]
-    // Effective state is the mark when it says something, else the row style.
-    const effective = current === undefined ? rowOn : current
-    // Turning off over a bold row needs an explicit `false` override;
-    // otherwise dropping the attribute is enough.
-    const next = effective ? (rowOn ? false : undefined) : true
-    const patch: Partial<MarkAttributes> = { [key]: next }
-    const marks = applyMark(record.titleMarks, from, to, patch)
-    ctx.stopCapturing?.()
-    setTitleAndMarks(ctx.doc, ctx.activeId, record.title, marks)
-    // Insert mode renders a plain <input>; without this the user gets no
-    // feedback at all that the mark landed.
-    ctx.setMode("nav")
-    return
-  }
-
-  // No range. `code` exists only as a mark, so there is nothing to toggle.
-  if (!isRowStyleKey(key)) return
-  updateStyle(ctx.doc, ctx.activeId, { [key]: !rowOn })
-}
-
-function insertDateText(ctx: OutlineKeyContext, text: string): void {
-  if (!ctx.activeId) return
-  const input = document.activeElement as HTMLInputElement | null
-  if (!input || typeof input.value !== "string") return
-  const start = input.selectionStart ?? input.value.length
-  const end = input.selectionEnd ?? input.value.length
-  const newValue = input.value.slice(0, start) + text + input.value.slice(end)
-  // This is the one write path that already knows exactly what it replaced,
-  // so hand remapMarks the real range instead of making it diff for it.
-  updateTitle(ctx.doc, ctx.activeId, newValue, {
-    from: start,
-    to: end,
-    insertedLength: text.length,
-  })
-  requestAnimationFrame(() =>
-    input.setSelectionRange(start + text.length, start + text.length),
-  )
+  updateStyle(ctx.doc, ctx.activeId, { [key]: record.style?.[key] !== true })
 }
 
 // --- Handler maps ---
 
 // Registered in BOTH maps. dispatchOutlineKey returns after INSERT_HANDLERS
 // when the mode is insert, so a nav-only registration could never fire while
-// the user was typing — which is the only time a title selection exists.
+// the user was typing.
 const FORMAT_HANDLERS: Record<string, Handler> = {
   "format.bold": (ctx) => toggleFormat(ctx, "bold"),
   "format.italic": (ctx) => toggleFormat(ctx, "italic"),
@@ -221,7 +191,7 @@ const NAV_HANDLERS: Record<string, Handler> = {
     if (!activeId) return
     const newId = addSibling(doc, activeId)
     setActive(newId)
-    setMode("insert", newId)
+    setMode("insert")
   },
   "node.add-child": ({
     activeId,
@@ -240,13 +210,13 @@ const NAV_HANDLERS: Record<string, Handler> = {
       : undefined
     const newId = addChild(doc, activeId, templateContent)
     setActive(newId)
-    setMode("insert", newId)
+    setMode("insert")
   },
   "node.add-root": ({ activeId, doc, setActive, setMode }) => {
     if (!activeId) return
     const newId = addRootSibling(doc, activeId)
     setActive(newId)
-    setMode("insert", newId)
+    setMode("insert")
   },
 
   "node.edit": ({ setMode }) => setMode("insert"),
@@ -278,24 +248,31 @@ const NAV_HANDLERS: Record<string, Handler> = {
 }
 
 const INSERT_HANDLERS: Record<string, Handler> = {
-  "insert.confirm": ({ setMode }) => {
-    clearPendingTitleEdit()
-    setMode("nav")
-  },
-  "insert.cancel": ({ activeId, doc, originalTitleRef, setMode }) => {
-    const original = originalTitleRef.current
-    if (activeId && original) {
-      // setTitleAndMarks, never updateTitle: updateTitle remaps the stored
-      // marks onto the restored text, which is precisely wrong for a restore.
-      clearPendingTitleEdit()
-      setTitleAndMarks(doc, activeId, original.title, original.marks)
-    }
-    setMode("nav")
-  },
-  "insert.date": (ctx) => insertDateText(ctx, currentDateString()),
-  "insert.time": (ctx) => insertDateText(ctx, currentTimeString()),
-  "insert.datetime": (ctx) =>
-    insertDateText(ctx, `${currentDateString()} ${currentTimeString()}`),
+  "insert.confirm": ({ setMode }) => setMode("nav"),
+  // Escape leaves insert mode. It does NOT restore the pre-edit title any
+  // more, and there is no snapshot to restore from: the title is a shared
+  // Y.XmlFragment, so every keystroke is already committed and synced.
+  // "Restore" would be a new forward edit that deletes and re-inserts the
+  // whole title, clobbering whatever a second device typed into it while this
+  // one was editing — the exact convergence property the fragment buys. It
+  // would also land on the undo stack as one more thing to undo. Cmd+Z is the
+  // affordance, and it works in insert mode now (below).
+  "insert.cancel": ({ setMode }) => setMode("nav"),
+  // Owned by the title view's keymap, which inserts at the caret through a PM
+  // transaction. Claimed here so that with no view mounted the chord is still
+  // swallowed rather than handed to the browser — the old body read
+  // `document.activeElement.value`, which is `undefined` on a contentEditable,
+  // so these were silent no-ops the moment the <input> went away.
+  "insert.date": () => {},
+  "insert.time": () => {},
+  "insert.datetime": () => {},
+  // Cmd+Z was registered in NAV_HANDLERS only, so it was dead in insert mode:
+  // the browser's own contentEditable undo ran instead and mutated the DOM out
+  // of band, which desyncs ProseMirror from the Y.Doc. The view's keymap
+  // claims Mod-z first; this is the no-view fallback, and it reaches the same
+  // doc-scoped UndoManager either way.
+  "node.undo": ({ undo }) => undo(),
+  "node.redo": ({ redo }) => redo(),
   ...FORMAT_HANDLERS,
 }
 
@@ -319,6 +296,12 @@ function tryDispatch(
 
 // Hardcoded alias: Tab indents, Shift+Tab outdents in nav mode. Kept out of
 // the binding map because it isn't user-remappable.
+//
+// Nav mode only, deliberately. Insert-mode Tab has to be claimed by the title
+// view's keymap: hoisting this alias into INSERT_HANDLERS would still let the
+// browser move DOM focus out of the contentEditable first on the frame where
+// no view is mounted, and PM is the only thing that can preventDefault early
+// enough to stop it.
 function tryTabAlias(ctx: OutlineKeyContext): boolean {
   if (ctx.e.key !== "Tab") return false
   ctx.e.preventDefault()

@@ -1,5 +1,5 @@
 import { normalize } from "../titleMarks"
-import { NodeStyle, NodeYRecord, TitleMark } from "../types"
+import { NodeRecord, NodeStyle, TitleMark } from "../types"
 
 export interface ClipboardNode {
   title: string
@@ -14,9 +14,9 @@ export interface ClipboardPayload {
 
 export function buildClipboardPayload(
   rootId: string,
-  nodesMap: Map<string, NodeYRecord>,
+  nodesMap: Map<string, NodeRecord>,
 ): ClipboardPayload {
-  const childMap = new Map<string | null, [string, NodeYRecord][]>()
+  const childMap = new Map<string | null, [string, NodeRecord][]>()
   for (const [id, node] of nodesMap) {
     const key = node.parentId
     if (!childMap.has(key)) childMap.set(key, [])
@@ -26,9 +26,16 @@ export function buildClipboardPayload(
     children.sort(([, a], [, b]) => a.order - b.order)
   }
 
+  // A `parentId` cycle is reachable — the field is whole-record LWW, so two
+  // peers dragging each other's node into it both win the merge. See
+  // getAncestors' CYCLE NOTE in nodeOps.ts. subtreeToMarkdown already guards
+  // its walk this way.
+  const visited = new Set<string>()
+
   const buildNode = (id: string): ClipboardNode | null => {
     const node = nodesMap.get(id)
-    if (!node) return null
+    if (!node || visited.has(id)) return null
+    visited.add(id)
     const children = (childMap.get(id) ?? [])
       .map(([childId]) => buildNode(childId))
       .filter((n): n is ClipboardNode => n !== null)

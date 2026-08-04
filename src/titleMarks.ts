@@ -14,13 +14,6 @@ import type { MarkAttributes, NodeStyle, Segment, TitleMark } from "./types"
 import { COLOR_PALETTE } from "./utils/palette"
 import { isFontFamilyKey } from "./utils/fonts"
 
-/** The text an edit replaced: [from, to) of the old title became `insertedLength` units. */
-export interface EditRange {
-  from: number
-  to: number
-  insertedLength: number
-}
-
 const BOOLEAN_KEYS = ["bold", "italic", "strikethrough", "code"] as const
 const COLOR_KEYS = ["color", "backgroundColor"] as const
 const ATTRIBUTE_KEYS = [...BOOLEAN_KEYS, ...COLOR_KEYS, "fontFamily"] as const
@@ -137,23 +130,6 @@ function attributeSignature(mark: MarkAttributes): string {
   return ATTRIBUTE_KEYS.map((key) => `${key}=${String(mark[key])}`).join("|")
 }
 
-// Marks made safe to reason about: attributes only, inverted/empty dropped,
-// ordered by (from, to). No title length is known here, so no clamping and
-// no logging — normalize() is the reporting path.
-function prepareMarks(marks: TitleMark[] | undefined): TitleMark[] {
-  const out: TitleMark[] = []
-  for (const mark of markList(marks)) {
-    if (!mark || typeof mark !== "object") continue
-    const from = bound(mark.from)
-    const to = bound(mark.to)
-    if (from === null || to === null || from >= to) continue
-    const attributes = attributesOf(mark)
-    if (isEmpty(attributes)) continue
-    out.push({ ...attributes, from, to })
-  }
-  return out.sort(byPosition)
-}
-
 // --- Boundary sweep ---------------------------------------------------------
 
 interface Span {
@@ -164,17 +140,9 @@ interface Span {
 
 // Tiles [start, end) with spans of uniform attributes, gaps included.
 // `marks` must already be sorted by (from, to) — later wins.
-function buildSpans(
-  marks: TitleMark[],
-  start: number,
-  end: number,
-  extra: number[] = [],
-): Span[] {
+function buildSpans(marks: TitleMark[], start: number, end: number): Span[] {
   if (end <= start) return []
   const boundaries = new Set<number>([start, end])
-  for (const value of extra) {
-    if (value > start && value < end) boundaries.add(value)
-  }
   for (const mark of marks) {
     if (mark.from > start && mark.from < end) boundaries.add(mark.from)
     if (mark.to > start && mark.to < end) boundaries.add(mark.to)
@@ -272,87 +240,6 @@ export function toSegments(title: string, marks?: TitleMark[]): Segment[] {
 }
 
 /**
- * Applies `patch` over [from, to). A key set to `undefined` in the patch
- * *removes* that attribute, which is how a toggle turns formatting off.
- * Overlaps in the input are flattened; the result is sorted and coalesced.
- */
-export function applyMark(
-  marks: TitleMark[] | undefined,
-  from: number,
-  to: number,
-  patch: Partial<MarkAttributes>,
-): TitleMark[] {
-  const prepared = prepareMarks(marks)
-  if (!(from < to)) return prepared
-
-  let end = to
-  for (const mark of prepared) end = Math.max(end, mark.to)
-
-  const out: TitleMark[] = []
-  for (const span of buildSpans(prepared, 0, end, [from, to])) {
-    const attributes = { ...span.attributes }
-    if (span.from >= from && span.to <= to) {
-      for (const key of Object.keys(patch) as AttributeKey[]) {
-        if (!ATTRIBUTE_KEYS.includes(key)) continue
-        const value = patch[key]
-        if (value === undefined) delete attributes[key]
-        else assign(attributes, key, value)
-      }
-    }
-    if (isEmpty(attributes)) continue
-    const previous = out[out.length - 1]
-    if (
-      previous &&
-      previous.to === span.from &&
-      attributesEqual(attributesOf(previous), attributes)
-    ) {
-      previous.to = span.to
-      continue
-    }
-    out.push({ ...attributes, from: span.from, to: span.to })
-  }
-  return out
-}
-
-/**
- * Attributes shared by the whole range — what a toggle inspects and what
- * lights the format buttons up. A collapsed range reports the attributes of
- * the mark spanning the caret, inclusive-end and exclusive-start, matching
- * how remapMarks grows a mark when you type at its trailing edge.
- */
-export function queryRange(
-  marks: TitleMark[] | undefined,
-  from: number,
-  to: number,
-): MarkAttributes {
-  const prepared = prepareMarks(marks)
-  if (prepared.length === 0) return {}
-
-  if (from === to) {
-    const result: MarkAttributes = {}
-    for (const mark of prepared) {
-      if (mark.from < from && mark.to >= from) mergeInto(result, mark)
-    }
-    return result
-  }
-
-  const lo = Math.min(from, to)
-  const hi = Math.max(from, to)
-  const spans = buildSpans(prepared, lo, hi)
-  const first = spans[0]
-  if (!first) return {}
-  const common = { ...first.attributes }
-  for (const span of spans.slice(1)) {
-    for (const key of ATTRIBUTE_KEYS) {
-      if (common[key] !== undefined && span.attributes[key] !== common[key]) {
-        delete common[key]
-      }
-    }
-  }
-  return common
-}
-
-/**
  * The row's `NodeStyle` seen as a mark layer, with `marks` stacked on top.
  * A range inside a bold row *is* bold even with no mark saying so, so both
  * the button state and the toggle decision have to read the two layers
@@ -376,95 +263,6 @@ export function effectiveAttributes(
   }
   if (marks) mergeInto(base, marks)
   return base
-}
-
-// Resolves an edit into (start, removed, inserted). Returns null when the
-// supplied range cannot account for the length change — a stale beforeinput
-// record, in which case the caller falls back to diffing.
-function fromEditRange(
-  edit: EditRange,
-  oldLength: number,
-  newLength: number,
-): { q: number; removed: number; inserted: number } | null {
-  const rawFrom = bound(edit.from)
-  const rawTo = bound(edit.to)
-  const rawInserted = bound(edit.insertedLength)
-  if (rawFrom === null || rawTo === null || rawInserted === null) return null
-  const q = Math.min(Math.max(rawFrom, 0), oldLength)
-  const removed = Math.min(Math.max(rawTo, q), oldLength) - q
-  const inserted = Math.max(rawInserted, 0)
-  if (oldLength - removed + inserted !== newLength) return null
-  return { q, removed, inserted }
-}
-
-// Prefix-then-suffix diff. Ambiguous for repeated text ("aa" → "a" cannot say
-// which "a" went), so it is the fallback, never the normal path.
-function diffEdit(
-  oldTitle: string,
-  newTitle: string,
-): { q: number; removed: number; inserted: number } {
-  const oldLength = oldTitle.length
-  const newLength = newTitle.length
-  const maxCommon = Math.min(oldLength, newLength)
-  let p = 0
-  while (p < maxCommon && oldTitle[p] === newTitle[p]) p++
-  let rawSuffix = 0
-  while (
-    rawSuffix < maxCommon &&
-    oldTitle[oldLength - 1 - rawSuffix] === newTitle[newLength - 1 - rawSuffix]
-  ) {
-    rawSuffix++
-  }
-  const s = Math.min(rawSuffix, maxCommon - p)
-  return { q: p, removed: oldLength - p - s, inserted: newLength - p - s }
-}
-
-/**
- * Moves marks from `oldTitle`'s coordinates into `newTitle`'s. Both endpoints
- * go through one position map:
- *
- *     x' = x < q ? x : (x >= q + removed ? x + delta : q)
- *
- * which is inclusive-end and exclusive-start in a single expression: typing at
- * a mark's trailing edge extends it, typing at its leading edge does not, and
- * an interior position collapses to `q`, so text that replaced a mark's
- * interior does not inherit it.
- *
- * `code` is the one exception, and its trailing edge is exclusive. Nothing is
- * styled inside the <input>, so a code span that swallowed the next keystroke
- * would give no feedback and there would be no way to type out of it — and the
- * backtick shortcut leaves the caret at exactly that boundary.
- */
-export function remapMarks(
-  marks: TitleMark[] | undefined,
-  oldTitle: string,
-  newTitle: string,
-  edit?: EditRange,
-): TitleMark[] | undefined {
-  const prepared = prepareMarks(marks)
-  if (prepared.length === 0) return undefined
-  if (oldTitle === newTitle) return normalize(prepared, newTitle.length)
-
-  const resolved =
-    (edit ? fromEditRange(edit, oldTitle.length, newTitle.length) : null) ??
-    diffEdit(oldTitle, newTitle)
-  const { q, removed, inserted } = resolved
-  const delta = inserted - removed
-  const end = q + removed
-  const mapStart = (x: number): number => (x < q ? x : x >= end ? x + delta : q)
-  // Same map, except that a trailing edge sitting exactly on the end of the
-  // replaced range stays put instead of growing over what was inserted.
-  const mapEnd = (x: number, inclusive: boolean): number =>
-    x < q ? x : x > end || (inclusive && x === end) ? x + delta : q
-
-  const moved: TitleMark[] = []
-  for (const mark of prepared) {
-    const from = mapStart(mark.from)
-    const to = mapEnd(mark.to, mark.code !== true)
-    if (from >= to) continue
-    moved.push({ ...attributesOf(mark), from, to })
-  }
-  return normalize(moved, newTitle.length)
 }
 
 /**
