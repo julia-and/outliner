@@ -80,7 +80,7 @@ export const FormatPanel = ({
   const active: MarkAttributes = selectionAttributes ?? nodeStyle
 
   const toggleTitle = hasSelection
-    ? t`Click to apply to the selected text`
+    ? t`Click to apply to the selected text, or the whole title`
     : t`Click to toggle (Shift+click to apply to children)`
   const rangeOnlyTitle = t`Select text in the title first`
 
@@ -305,7 +305,7 @@ export const FormatPanel = ({
 
       {hasSelection ? (
         <div className={styles.hint}>
-          <Trans>Formatting applies to the selected text</Trans>
+          <Trans>Formatting applies to the selected text, or the whole title</Trans>
         </div>
       ) : (
         hasChildren && (

@@ -128,8 +128,12 @@ msgid "Click a shortcut to remap · Esc to close"
 msgstr "Klikk en snarvei for å endre · Esc for å lukke"
 
 #: src/components/FormatPanel.tsx:83
-msgid "Click to apply to the selected text"
-msgstr "Klikk for å bruke på den valgte teksten"
+#~ msgid "Click to apply to the selected text"
+#~ msgstr "Klikk for å bruke på den valgte teksten"
+
+#: src/components/FormatPanel.tsx:83
+msgid "Click to apply to the selected text, or the whole title"
+msgstr "Klikk for å bruke på den valgte teksten, eller hele tittelen"
 
 #: src/components/KeyboardShortcuts.tsx:198
 msgid "Click to remap"
@@ -237,7 +241,7 @@ msgstr "Utvid / gå inn"
 msgid "Export to file"
 msgstr "Eksporter til fil"
 
-#: src/components/OutlineView.tsx:694
+#: src/components/OutlineView.tsx:697
 msgid "Filter..."
 msgstr "Filtrer…"
 
@@ -254,8 +258,12 @@ msgid "Formatting"
 msgstr "Formatering"
 
 #: src/components/FormatPanel.tsx:308
-msgid "Formatting applies to the selected text"
-msgstr "Formatering brukes på den valgte teksten"
+#~ msgid "Formatting applies to the selected text"
+#~ msgstr "Formatering brukes på den valgte teksten"
+
+#: src/components/FormatPanel.tsx:308
+msgid "Formatting applies to the selected text, or the whole title"
+msgstr "Formatering brukes på den valgte teksten, eller hele tittelen"
 
 #: src/editor/calloutPlugin.ts:14
 msgid "Gray"
@@ -445,7 +453,7 @@ msgstr "Ny mal"
 msgid "No matches"
 msgstr "Ingen treff"
 
-#: src/components/OutlineView.tsx:742
+#: src/components/OutlineView.tsx:745
 msgid "No results for \"{filterText}\""
 msgstr "Ingen resultater for «{filterText}»"
 
@@ -607,7 +615,7 @@ msgstr "Stablet"
 msgid "Start locally"
 msgstr "Start lokalt"
 
-#: src/components/OutlineView.tsx:659
+#: src/components/OutlineView.tsx:662
 msgid "Start outlining"
 msgstr "Begynn å skrive"
 
@@ -706,7 +714,7 @@ msgstr "Angre"
 #: src/components/NoteHeader.tsx:143
 #: src/components/OutlineSwitcher.tsx:61
 #: src/components/OutlineSwitcher.tsx:154
-#: src/components/OutlineView.tsx:808
+#: src/components/OutlineView.tsx:811
 msgid "Untitled"
 msgstr "Uten tittel"
 

@@ -31,6 +31,7 @@ import { getNodesMap } from "../nodeOps"
 import { getTitlesMap, titleProjection } from "../titleFragment"
 import { normalize } from "../titleMarks"
 import {
+  overWholeTitle,
   runTitleCommand,
   setTitleValueMarks,
   titleSelectionAttributes,
@@ -482,7 +483,9 @@ export const OutlineView = ({
     if (!view) return false
     // Its own undo step — see the prop's comment.
     stopCapturing?.()
-    if (!runTitleCommand(view, command)) return false
+    // Every panel button comes through here, and none of them mean "arm this
+    // for what I type next" — see overWholeTitle.
+    if (!runTitleCommand(view, overWholeTitle(command))) return false
     // Nothing else tells the panel that storedMarks or the selection moved.
     notifyTitleViewChanged()
     return true

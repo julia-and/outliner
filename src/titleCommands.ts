@@ -10,7 +10,12 @@
 // returned false on an empty selection would hand the action back to the
 // whole-row NodeStyle fallback — the behaviour being replaced.
 
-import type { Command, EditorState, Transaction } from "@milkdown/prose/state"
+import {
+  TextSelection,
+  type Command,
+  type EditorState,
+  type Transaction,
+} from "@milkdown/prose/state"
 import type { Mark, MarkType } from "@milkdown/prose/model"
 import type { EditorView } from "@milkdown/prose/view"
 import type { MarkAttributes, NodeStyle } from "./types"
@@ -111,13 +116,21 @@ export function attributesOfMarks(marks: readonly Mark[]): MarkAttributes {
  * Layered over the row style: a range inside a bold row *is* bold with no mark
  * saying so, and a button that read the marks alone would report "off" over
  * visibly bold text — then write `bold: true` and change nothing.
+ *
+ * Read over the whole title at a collapsed caret, because that is what the
+ * click will act on — see `wholeTitleState`. The cost is that a pending
+ * keyboard Cmd+B does not show in the panel; the panel is not where that intent
+ * is expressed.
  */
 export function titleSelectionAttributes(
   view: EditorView | null | undefined,
   style?: NodeStyle,
 ): MarkAttributes | undefined {
   if (!view || view.isDestroyed) return undefined
-  return effectiveAttributes(style, attributesOfMarks(titleMarksAt(view.state)))
+  return effectiveAttributes(
+    style,
+    attributesOfMarks(titleMarksAt(wholeTitleState(view.state))),
+  )
 }
 
 // --- Writing ----------------------------------------------------------------
@@ -180,6 +193,51 @@ export function setTitleValueMarks(
     applyMarkChange(state, dispatch, view, remove, add)
     return true
   }
+}
+
+/**
+ * Runs `command` over the whole title when the selection is collapsed.
+ *
+ * This is for the **panel**, not the keymap. Clicking a button in a menu is a
+ * deliberate act on the row the menu was opened over, and arming `storedMarks`
+ * answers it with nothing visible happening — the user clicks Bold on a row
+ * they can see and the row does not change. Cmd+B at a caret is the opposite
+ * intent ("bold what I type next"), it reaches `toggleTitleMark` straight from
+ * `titleKeymapPlugin`, and it never comes through here.
+ *
+ * The widened selection is dispatched with the marks, so the row shows what was
+ * formatted. An empty title has no range to widen to and keeps the
+ * `storedMarks` behaviour, which is the only thing that can work there.
+ */
+export function overWholeTitle(command: Command): Command {
+  return (state, dispatch, view) =>
+    command(wholeTitleState(state), dispatch, view)
+}
+
+/**
+ * `state` with a collapsed selection widened to cover the whole title, and
+ * `state` itself when there is nothing to widen.
+ *
+ * Both the panel's reading and its writing go through this, and they have to:
+ * reading from the caret while writing over the title is how you get a Bold
+ * button that lights up over a half-bold title and then bolds the other half.
+ *
+ * `storedMarks` is the one thing that survives, and the distinction is between
+ * an *armed* caret and a bare one. Non-null means something explicitly said
+ * "this applies to what I type next" — a Cmd+B the panel is still showing as
+ * lit — and widening would answer that click by formatting the row instead of
+ * cancelling the pending mark. A bare caret has expressed no such intent, so a
+ * click on it means the item.
+ */
+function wholeTitleState(state: EditorState): EditorState {
+  if (state.storedMarks) return state
+  // Single-block schema: position 1 is the first character, content.size - 1
+  // the last. `<= 1` is the empty title.
+  const end = state.doc.content.size - 1
+  if (!state.selection.empty || end <= 1) return state
+  return state.apply(
+    state.tr.setSelection(TextSelection.create(state.doc, 1, end)),
+  )
 }
 
 /** Runs `command` against a view that may not be mounted. Never throws. */
