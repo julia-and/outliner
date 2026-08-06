@@ -163,6 +163,53 @@ describe("TitleEditor", () => {
     rendered.unmount()
   })
 
+  it("drops storedMarks when the title is emptied, so retyping is unmarked", () => {
+    // prosemirror-state's TextSelection.replace calls ensureMarks with the
+    // marks that spanned the deleted range, which is right in a document body
+    // and wrong here: clearing a `code` title left the next character
+    // monospaced.
+    const doc = new Y.Doc()
+    const id = createNode(doc, null, "hello")
+    const { view, rendered } = mount(doc, id)
+
+    select(view, 1, 6)
+    act(() => {
+      runTitleCommand(view, toggleTitleMark("code", false))
+    })
+    expect(marksOf(doc, id)).toEqual([{ code: true, from: 0, to: 5 }])
+
+    select(view, 1, 6)
+    act(() => {
+      view.dispatch(view.state.tr.deleteSelection())
+    })
+    expect(view.state.storedMarks ?? []).toEqual([])
+
+    act(() => {
+      view.dispatch(view.state.tr.insertText("xyz"))
+    })
+    expect(titleOf(doc, id)).toBe("xyz")
+    expect(marksOf(doc, id)).toBeUndefined()
+    rendered.unmount()
+  })
+
+  it("still arms a mark set on an already-empty title", () => {
+    // The clearing above must not swallow this: Cmd+B on a blank row, then
+    // type, is the whole point of storedMarks.
+    const doc = new Y.Doc()
+    const id = createNode(doc, null, "")
+    const { view, rendered } = mount(doc, id)
+
+    act(() => {
+      runTitleCommand(view, toggleTitleMark("code", false))
+    })
+    act(() => {
+      view.dispatch(view.state.tr.insertText("abc"))
+    })
+
+    expect(marksOf(doc, id)).toEqual([{ code: true, from: 0, to: 3 }])
+    rendered.unmount()
+  })
+
   it("remounts over a non-empty fragment and takes a remote edit", () => {
     // The FATAL finding's guard: with `doc: inline*` a remount throws
     // `el.toArray is not a function` and a remote change throws
