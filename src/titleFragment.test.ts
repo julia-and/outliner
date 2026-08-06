@@ -45,7 +45,7 @@ import {
 import { updateStyleRecursive } from "./styleOps"
 import { toSegments } from "./titleMarks"
 import type { TitleMark } from "./types"
-import { COLOR_PALETTE } from "./utils/palette"
+import { COLOR_PALETTE, PRESETS } from "./utils/palette"
 
 const BLUE = COLOR_PALETTE[8] as string // "var(--color-blue)"
 const RED = COLOR_PALETTE[4] as string // "var(--color-red)"
@@ -86,6 +86,28 @@ describe("titleOf", () => {
 
     ensureTitleFragment(doc, "empty") // <title></title>
     expect(titleOf(doc, "empty")).toBe("")
+  })
+
+  // Both the writer and the delta reader whitelist colours. Building either
+  // set from COLOR_PALETTE dropped every preset colour on the way through the
+  // document, so the row rendered uncoloured on the next reload.
+  it("round-trips preset colours, which are not COLOR_PALETTE members", () => {
+    const doc = new Y.Doc()
+    const preset = PRESETS.find((p) => p.color.startsWith("var(--preset-"))!
+    const marks: TitleMark[] = [
+      {
+        from: 0,
+        to: 5,
+        color: preset.color,
+        backgroundColor: preset.backgroundColor,
+      },
+    ]
+    seed(doc, "a", "hello", marks)
+    sanitizeTitleFragment(doc, "a")
+
+    expect(titleProjection(getTitlesMap(doc).get("a")).titleMarks).toEqual(
+      marks,
+    )
   })
 
   it("survives deleting every character", () => {

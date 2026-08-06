@@ -11,7 +11,7 @@
 // the winner up to array order, which sync can reshuffle between reloads.
 
 import type { MarkAttributes, NodeStyle, Segment, TitleMark } from "./types"
-import { COLOR_PALETTE } from "./utils/palette"
+import { ALLOWED_COLORS } from "./utils/palette"
 import { isFontFamilyKey } from "./utils/fonts"
 
 const BOOLEAN_KEYS = ["bold", "italic", "strikethrough", "code"] as const
@@ -20,7 +20,7 @@ const ATTRIBUTE_KEYS = [...BOOLEAN_KEYS, ...COLOR_KEYS, "fontFamily"] as const
 
 export type AttributeKey = (typeof ATTRIBUTE_KEYS)[number]
 
-const COLOR_SET = new Set<string>(COLOR_PALETTE)
+const COLOR_SET = new Set<string>(ALLOWED_COLORS)
 
 // --- Small attribute helpers -----------------------------------------------
 
@@ -268,7 +268,7 @@ export function effectiveAttributes(
 /**
  * Trust boundary. Marks arrive here from JSON.parse of a foreign clipboard
  * payload and from zip import, so every value is re-checked: colors must be
- * members of COLOR_PALETTE and fontFamily a key of FONT_FAMILIES, booleans
+ * members of ALLOWED_COLORS and fontFamily a key of FONT_FAMILIES, booleans
  * must be booleans. Ranges are clamped to the title, inverted and empty marks
  * are dropped, equal neighbours merged, and the result sorted by (from, to).
  * Anything actually rejected or clamped is logged, because a silent clamp
@@ -300,7 +300,7 @@ export function normalize(
         if (typeof value === "string" && COLOR_SET.has(value)) {
           assign(attributes, key, value)
         } else {
-          rejected.push(`${key}=${String(value)} (not in COLOR_PALETTE)`)
+          rejected.push(`${key}=${String(value)} (not in ALLOWED_COLORS)`)
         }
       } else if (isFontFamilyKey(value)) {
         assign(attributes, key, value)

@@ -104,12 +104,12 @@ async function copySubtreeAsMarkdown(outlineDoc: Y.Doc, nodeId: string) {
 // COLOR_PALETTE. Whether such a colour survives as a *range* mark is decided by
 // the mark whitelist, and `normalize` is that whitelist — so ask it instead of
 // duplicating the set here. A preset whose colours it rejects stays a row-level
-// action (what shipped before) rather than writing a mark that the projection
-// would drop and the sanitizer would strip on the next mount; and the moment
-// titleMarks/titleFragment build their sets from ALLOWED_COLORS
-// (utils/palette.ts) instead of COLOR_PALETTE, every preset becomes a range
-// action with no further change here. The rejection is logged by normalize,
-// once per colour, naming the token.
+// action rather than writing a mark that the projection would drop and the
+// sanitizer would strip on the next mount. That fallback is now unreachable for
+// the shipped presets: titleMarks/titleFragment build their sets from
+// ALLOWED_COLORS (utils/palette.ts), so every preset is a range action. It stays
+// because the whitelist is the authority, not this list. The rejection is logged
+// by normalize, once per colour, naming the token.
 const storableColors = new Map<string, boolean>()
 
 function isStorableColor(color: string): boolean {
