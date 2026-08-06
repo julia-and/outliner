@@ -1,4 +1,11 @@
-import React, { useRef, useState, useEffect, useCallback } from "react"
+import React, {
+  useRef,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useSyncExternalStore,
+} from "react"
 import { t } from "@lingui/core/macro"
 import { Trans } from "@lingui/react/macro"
 import * as Y from "yjs"
@@ -18,14 +25,30 @@ import {
 import { VirtualElement } from "@floating-ui/react"
 import { DexieYProvider } from "y-dexie"
 import { yDocToProsemirrorJSON } from "y-prosemirror"
+import type { Command } from "@milkdown/prose/state"
 import { db } from "../db"
 import { getNodesMap } from "../nodeOps"
+import { getTitlesMap, titleProjection } from "../titleFragment"
+import { normalize } from "../titleMarks"
+import {
+  runTitleCommand,
+  setTitleValueMarks,
+  titleSelectionAttributes,
+  toggleTitleMark,
+} from "../titleCommands"
+import {
+  getTitleView,
+  notifyTitleViewChanged,
+  subscribeTitleView,
+  titleViewVersion,
+} from "../titleViewRegistry"
 import { subtreeToMarkdown, PMJson } from "../utils/markdownExport"
 import { createMarkdownSerializer } from "../editor/markdownSerializer"
+import type { FontFamilyKey } from "../utils/fonts"
 import styles from "./OutlineView.module.css"
-import { NodeStyle, OutletNode } from "../types"
+import { MarkAttributes, NodeRecord, NodeStyle, OutletNode } from "../types"
 import { Popover } from "./Popover"
-import { FormatPanel } from "./FormatPanel"
+import { FormatPanel, ToggleKey } from "./FormatPanel"
 import { IconPickerPanel } from "./IconPickerPanel"
 
 async function getContentJSON(nodeId: string): Promise<PMJson | null> {
@@ -48,7 +71,14 @@ async function copySubtreeAsMarkdown(outlineDoc: Y.Doc, nodeId: string) {
   copyMarkdownInFlight = true
   const serializer = await createMarkdownSerializer()
   try {
-    const nodesMap = new Map(getNodesMap(outlineDoc).entries())
+    // The records carry no title any more, so the exporter gets the same
+    // materialised shape the snapshot layer builds. Reading `record.title`
+    // here would export a tree of empty headings.
+    const titles = getTitlesMap(outlineDoc)
+    const nodesMap = new Map<string, NodeRecord>()
+    for (const [id, record] of getNodesMap(outlineDoc).entries()) {
+      nodesMap.set(id, { ...record, ...titleProjection(titles.get(id)) })
+    }
     const md = await subtreeToMarkdown(
       nodeId,
       nodesMap,
@@ -70,16 +100,45 @@ async function copySubtreeAsMarkdown(outlineDoc: Y.Doc, nodeId: string) {
   }
 }
 
+// Presets carry `var(--preset-*)` tokens, which are deliberately not members of
+// COLOR_PALETTE. Whether such a colour survives as a *range* mark is decided by
+// the mark whitelist, and `normalize` is that whitelist — so ask it instead of
+// duplicating the set here. A preset whose colours it rejects stays a row-level
+// action (what shipped before) rather than writing a mark that the projection
+// would drop and the sanitizer would strip on the next mount; and the moment
+// titleMarks/titleFragment build their sets from ALLOWED_COLORS
+// (utils/palette.ts) instead of COLOR_PALETTE, every preset becomes a range
+// action with no further change here. The rejection is logged by normalize,
+// once per colour, naming the token.
+const storableColors = new Map<string, boolean>()
+
+function isStorableColor(color: string): boolean {
+  const cached = storableColors.get(color)
+  if (cached !== undefined) return cached
+  const ok = normalize([{ from: 0, to: 1, color }], 1) !== undefined
+  storableColors.set(color, ok)
+  return ok
+}
+
 interface OutlineViewProps {
   outlineDoc: Y.Doc
   nodes: OutletNode[]
   activeId: string | null
   mode: "nav" | "insert"
   setActiveId: (id: string) => void
-  setMode: (mode: "nav" | "insert") => void
-  updateTitle: (id: string, title: string) => void
+  // `forId` names the row the mode change is for: setActiveId only lands on
+  // the next render, so a caller doing `setActiveId(id); setMode("insert")` in
+  // one tick would otherwise name the previously active row.
+  setMode: (mode: "nav" | "insert", forId?: string) => void
   handleKeyDown: (e: React.KeyboardEvent | KeyboardEvent) => void
   handlePasteEvent: (e: React.ClipboardEvent) => void
+  // Closes the undo manager's capture group. It merges by elapsed time only
+  // (captureTimeout 500), so without this a mark written from the panel joins
+  // the undo step of whatever was typed just before it.
+  stopCapturing?: () => void
+  // The outline's one undo manager, handed to the active row's title editor so
+  // Cmd+Z while typing a title is the same history as Cmd+Z on the structure.
+  undoManager?: Y.UndoManager
   templates?: TemplateRow[]
   containerRef?: React.RefObject<HTMLDivElement | null>
 }
@@ -143,9 +202,10 @@ export const OutlineView = ({
   mode,
   setActiveId,
   setMode,
-  updateTitle,
   handleKeyDown,
   handlePasteEvent,
+  stopCapturing,
+  undoManager,
   templates,
   containerRef,
 }: OutlineViewProps) => {
@@ -163,6 +223,15 @@ export const OutlineView = ({
     element: HTMLElement | null
     nodeId: string | null
   }>({ open: false, element: null, nodeId: null })
+
+  // Subscribed for the re-render, not for the value. The panel's entire model
+  // layer is the active row's ProseMirror view, and nothing else in React
+  // notices when it mounts or when its selection moves — a right-click makes
+  // the row active and opens the panel in the same commit, so without this the
+  // buttons would render against a view that does not exist yet, and a
+  // storedMarks change (which writes nothing to the Y.Doc, so the outline
+  // snapshot does not move either) would never reach them at all.
+  useSyncExternalStore(subscribeTitleView, titleViewVersion, titleViewVersion)
 
   const [dragState, setDragState] = useState<DragState | null>(null)
   const dragStateRef = useRef<DragState | null>(null)
@@ -187,6 +256,42 @@ export const OutlineView = ({
   })
   const virtualizerRef = useRef(rowVirtualizer)
   virtualizerRef.current = rowVirtualizer
+
+  // Typing here moves focus into the filter box, and a filter that excludes
+  // the active row unmounts its editor — which is a *destroy*, not a blur, and
+  // would leave the outline in insert mode with nothing to type into. Dropping
+  // to nav is the whole remedy: the effect below refocuses the container, and
+  // no text is lost because the fragment is already in Yjs.
+  const changeFilter = useCallback(
+    (value: string) => {
+      setFilterText(value)
+      setMode("nav")
+    },
+    [setMode],
+  )
+
+  // Enter and Escape inside a title, and the editor being destroyed under an
+  // active row. All three mean the same thing: leave insert mode. Escape
+  // deliberately no longer restores the pre-edit title — against a shared
+  // fragment a restore is a new forward edit that clobbers whatever a second
+  // device typed. Cmd+Z is the affordance now, and it works in insert mode.
+  const exitInsert = useCallback(() => setMode("nav"), [setMode])
+
+  // A boundary arrow inside the title: move the active row and stay in insert
+  // mode. The test has to live in the editor (only it knows where the caret
+  // is), so this is only ever called when the caret was already at the edge.
+  const moveActive = useCallback(
+    (direction: "up" | "down"): boolean => {
+      const list = displayNodesRef.current
+      const idx = list.findIndex((n) => n.id === activeId)
+      if (idx < 0) return false
+      const next = list[direction === "up" ? idx - 1 : idx + 1]
+      if (!next) return false
+      setActiveId(next.id)
+      return true
+    },
+    [activeId, setActiveId],
+  )
 
   // Focus management
   useEffect(() => {
@@ -246,8 +351,10 @@ export const OutlineView = ({
       const ds = dragStateRef.current
       if (ds?.dropTarget) {
         const { nodeId, position } = ds.dropTarget
-        if (position === "before") moveNodeBefore(outlineDoc, ds.draggingId, nodeId)
-        else if (position === "after") moveNodeAfter(outlineDoc, ds.draggingId, nodeId)
+        if (position === "before")
+          moveNodeBefore(outlineDoc, ds.draggingId, nodeId)
+        else if (position === "after")
+          moveNodeAfter(outlineDoc, ds.draggingId, nodeId)
         else moveNodeAsLastChild(outlineDoc, ds.draggingId, nodeId)
       }
       dragStateRef.current = null
@@ -302,25 +409,42 @@ export const OutlineView = ({
     return () => cancelAnimationFrame(rafId)
   }, [dragState?.draggingId])
 
-  const contextMenuVirtualRef: VirtualElement = {
-    getBoundingClientRect: () => ({
-      width: 0,
-      height: 0,
-      x: contextMenu.x,
-      y: contextMenu.y,
-      top: contextMenu.y,
-      left: contextMenu.x,
-      right: contextMenu.x,
-      bottom: contextMenu.y,
+  // Memoized because Popover's effect is keyed on this object and calls
+  // `refs.setPositionReference`, which schedules a floating-ui measurement.
+  // A fresh object per render therefore re-ran that effect on every render of
+  // this component — which is now every keystroke in a title — and showed up as
+  // its own "Maximum update depth exceeded" in Popover.tsx during a burst of
+  // row creation. Neither ref reads anything but the state in its dep list.
+  const contextMenuVirtualRef: VirtualElement = useMemo(
+    () => ({
+      getBoundingClientRect: () => ({
+        width: 0,
+        height: 0,
+        x: contextMenu.x,
+        y: contextMenu.y,
+        top: contextMenu.y,
+        left: contextMenu.x,
+        right: contextMenu.x,
+        bottom: contextMenu.y,
+      }),
     }),
-  }
+    [contextMenu.x, contextMenu.y],
+  )
 
-  const iconPickerVirtualRef: VirtualElement = {
-    getBoundingClientRect: () =>
-      iconPicker.element?.getBoundingClientRect() ?? new DOMRect(),
-  }
+  const iconPickerVirtualRef: VirtualElement = useMemo(
+    () => ({
+      getBoundingClientRect: () =>
+        iconPicker.element?.getBoundingClientRect() ?? new DOMRect(),
+    }),
+    [iconPicker.element],
+  )
 
   const handleContextMenu = (id: string, x: number, y: number) => {
+    // First, and not negotiable: the panel acts on the row it was opened over,
+    // so that row has to be the active one — it is the active row that mounts
+    // the title editor the format actions dispatch into, and a panel acting on
+    // a different row's editor would format the wrong text.
+    setActiveId(id)
     setIconPicker((prev) => ({ ...prev, open: false }))
     setContextMenu({ open: true, x, y, nodeId: id })
   }
@@ -334,26 +458,75 @@ export const OutlineView = ({
     id: string,
     style: Partial<NodeStyle>,
     recursive: boolean,
+    options?: { clearMarks?: boolean },
   ) => {
-    if (recursive) updateStyleRecursive(outlineDoc, id, style)
-    else updateStyle(outlineDoc, id, style)
+    if (recursive) updateStyleRecursive(outlineDoc, id, style, options)
+    else updateStyle(outlineDoc, id, style, options)
   }
 
-  const handleToggleFormat = (
-    key: "bold" | "italic" | "strikethrough",
-    recursive: boolean,
-  ) => {
-    if (!contextMenu.nodeId) return
-    const node = nodes.find((n) => n.id === contextMenu.nodeId)
-    if (node) {
-      applyStyle(contextMenu.nodeId, { [key]: !node.style[key] }, recursive)
-    }
+  /**
+   * Runs a title command against the live editor for the row the panel was
+   * opened over. Returns false only when there is no editor to run it in.
+   *
+   * There is no character range to guard any more, and no "did the title move
+   * under us" check to make: the command reads `EditorState.selection`, which
+   * is on the very document it is about to write to, so a remote edit arriving
+   * mid-click moves the selection with the text instead of silently landing the
+   * mark on different words.
+   */
+  const dispatchTitle = (command: Command): boolean => {
+    // Only the active row's editor registers, and the panel makes the row it
+    // was opened over active before it opens, so this is that row's view by
+    // construction — the id is the assertion of that, not a lookup.
+    const view = getTitleView(contextMenu.nodeId)
+    if (!view) return false
+    // Its own undo step — see the prop's comment.
+    stopCapturing?.()
+    if (!runTitleCommand(view, command)) return false
+    // Nothing else tells the panel that storedMarks or the selection moved.
+    notifyTitleViewChanged()
+    return true
+  }
+
+  /**
+   * Which layer a click means.
+   *
+   * Plain click: the text. With an editor mounted that is always answerable —
+   * a range formats the range, a collapsed caret arms `storedMarks` for what
+   * gets typed next — so a plain click never falls through to the row. That
+   * silent fall-through is exactly what made "bold the word I selected" bold
+   * the entire row.
+   *
+   * Shift+click: the row and its children, as it always has. This is the only
+   * way to reach the NodeStyle layer while an editor is mounted, which is a
+   * real (and stated) cost: styling a row with children *without* touching the
+   * children is no longer reachable from the panel. On a childless row it is
+   * the same write either way.
+   */
+  const rowNode = (): OutletNode | undefined =>
+    nodes.find((n) => n.id === contextMenu.nodeId)
+
+  const handleToggleFormat = (key: ToggleKey, recursive: boolean) => {
+    const node = rowNode()
+    if (!node) return
+    const rowOn = key !== "code" && node.style[key] === true
+    if (!recursive && dispatchTitle(toggleTitleMark(key, rowOn))) return
+    // `code` is range-only — NodeStyle has no such field, and the panel
+    // disables the button when there is no editor to hold the mark.
+    if (key === "code") return
+    applyStyle(node.id, { [key]: !rowOn }, recursive)
   }
 
   const handleClearFormat = (recursive: boolean) => {
-    if (!contextMenu.nodeId) return
+    const node = rowNode()
+    if (!node) return
+    // The one action that always reaches both layers, whether or not an editor
+    // is mounted: `clearMarks` drops every range mark on the title (styleOps →
+    // clearTitleMarks) in the same transaction as the NodeStyle reset, so one
+    // Cmd+Z takes both back and no formatting survives a "clear all".
+    stopCapturing?.()
     applyStyle(
-      contextMenu.nodeId,
+      node.id,
       {
         bold: undefined,
         italic: undefined,
@@ -362,29 +535,61 @@ export const OutlineView = ({
         backgroundColor: undefined,
       },
       recursive,
+      { clearMarks: true },
     )
   }
 
   const handleSetColor = (color: string | undefined, recursive: boolean) => {
-    if (!contextMenu.nodeId) return
-    applyStyle(contextMenu.nodeId, { color }, recursive)
+    const node = rowNode()
+    if (!node) return
+    if (!recursive && dispatchTitle(setTitleValueMarks({ color }))) return
+    applyStyle(node.id, { color }, recursive)
   }
 
   const handleSetBackground = (
     color: string | undefined,
     recursive: boolean,
   ) => {
-    if (!contextMenu.nodeId) return
-    applyStyle(contextMenu.nodeId, { backgroundColor: color }, recursive)
+    const node = rowNode()
+    if (!node) return
+    if (
+      !recursive &&
+      dispatchTitle(setTitleValueMarks({ backgroundColor: color }))
+    ) {
+      return
+    }
+    applyStyle(node.id, { backgroundColor: color }, recursive)
+  }
+
+  const handleSetFontFamily = (key: FontFamilyKey | undefined) => {
+    // No row-level equivalent: NodeStyle has no font family, which is why the
+    // panel disables these buttons without an editor.
+    dispatchTitle(setTitleValueMarks({ fontFamily: key }))
   }
 
   const handleApplyPreset = (
     preset: { color: string; backgroundColor: string },
     recursive: boolean,
   ) => {
-    if (!contextMenu.nodeId) return
+    const node = rowNode()
+    if (!node) return
+    const storable =
+      isStorableColor(preset.color) && isStorableColor(preset.backgroundColor)
+    if (
+      !recursive &&
+      storable &&
+      dispatchTitle(
+        // One command, so the pair is one transaction and one undo step.
+        setTitleValueMarks({
+          color: preset.color,
+          backgroundColor: preset.backgroundColor,
+        }),
+      )
+    ) {
+      return
+    }
     applyStyle(
-      contextMenu.nodeId,
+      node.id,
       { color: preset.color, backgroundColor: preset.backgroundColor },
       recursive,
     )
@@ -409,7 +614,10 @@ export const OutlineView = ({
 
   const handleRemoveIcon = () => {
     if (!iconPicker.nodeId) return
-    updateStyle(outlineDoc, iconPicker.nodeId, { icon: undefined, iconColor: undefined })
+    updateStyle(outlineDoc, iconPicker.nodeId, {
+      icon: undefined,
+      iconColor: undefined,
+    })
     setIconPicker((prev) => ({ ...prev, open: false }))
   }
 
@@ -421,6 +629,21 @@ export const OutlineView = ({
   const contextMenuNode = nodes.find((n) => n.id === contextMenu.nodeId)
   const iconPickerNode = nodes.find((n) => n.id === iconPicker.nodeId)
 
+  // What the buttons report. Defined means "there is a title editor and this
+  // is what its selection carries"; undefined means "no editor — the panel is
+  // editing the row style", which the panel says out loud in its hint and its
+  // button tooltips rather than discovering it after the click.
+  //
+  // Layered over the row style inside titleSelectionAttributes: a range in a
+  // bold row is bold with no mark saying so.
+  const selectionAttributes: MarkAttributes | undefined = (() => {
+    if (!contextMenu.open || !contextMenuNode) return undefined
+    return titleSelectionAttributes(
+      getTitleView(contextMenu.nodeId),
+      contextMenuNode.style,
+    )
+  })()
+
   if (nodes.length === 0) {
     return (
       <div className={styles.wrapper}>
@@ -429,7 +652,7 @@ export const OutlineView = ({
             onClick={() => {
               const id = createNode(outlineDoc, null)
               setActiveId(id)
-              setMode("insert")
+              setMode("insert", id)
             }}
             className={styles.startButton}
           >
@@ -459,7 +682,9 @@ export const OutlineView = ({
   const draggingNode = dragState
     ? displayNodes.find((n) => n.id === dragState.draggingId)
     : null
-  const containerRect = dragState ? parentRef.current?.getBoundingClientRect() : null
+  const containerRect = dragState
+    ? parentRef.current?.getBoundingClientRect()
+    : null
 
   return (
     <div className={styles.wrapper}>
@@ -468,20 +693,17 @@ export const OutlineView = ({
           className={styles.searchInput}
           placeholder={t`Filter...`}
           value={filterText}
-          onChange={(e) => setFilterText(e.target.value)}
+          onChange={(e) => changeFilter(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
-              setFilterText("")
+              changeFilter("")
               e.preventDefault()
             }
             e.stopPropagation()
           }}
         />
         {filterText && (
-          <button
-            className={styles.clearBtn}
-            onClick={() => setFilterText("")}
-          >
+          <button className={styles.clearBtn} onClick={() => changeFilter("")}>
             ×
           </button>
         )}
@@ -489,13 +711,22 @@ export const OutlineView = ({
       <div
         ref={(el) => {
           parentRef.current = el
-          if (containerRef) (containerRef as React.MutableRefObject<HTMLDivElement | null>).current = el
+          if (containerRef)
+            (
+              containerRef as React.MutableRefObject<HTMLDivElement | null>
+            ).current = el
         }}
         className={styles.container}
         onKeyDown={(e) => {
+          // The title editor's keymap runs first (its listener is on the
+          // contenteditable, this handler is delegated to the React root) and
+          // ProseMirror calls preventDefault without stopPropagation. Without
+          // this line every chord the editor claims — Enter, Escape, Cmd+B,
+          // Cmd+Z — fires a second time here, toggling itself back off.
+          if (e.defaultPrevented) return
           if (filterText) {
             if (e.key === "Escape") {
-              setFilterText("")
+              changeFilter("")
               e.preventDefault()
             }
             return
@@ -506,7 +737,9 @@ export const OutlineView = ({
         tabIndex={0}
       >
         {displayNodes.length === 0 && filterText ? (
-          <div className={styles.noResults}>{t`No results for "${filterText}"`}</div>
+          <div
+            className={styles.noResults}
+          >{t`No results for "${filterText}"`}</div>
         ) : (
           <div
             className={styles.virtualList}
@@ -532,13 +765,19 @@ export const OutlineView = ({
                     node={node}
                     isActive={node.id === activeId}
                     mode={mode}
+                    outlineDoc={outlineDoc}
+                    undoManager={undoManager}
+                    onExitInsert={exitInsert}
+                    onMoveActive={moveActive}
                     onRowClick={(id) => setActiveId(id)}
                     onRowDblClick={(id) => {
                       setActiveId(id)
-                      setMode("insert")
+                      // Name the row explicitly: setActiveId only lands on the
+                      // next render, so without it the mode change names the
+                      // previously active row.
+                      setMode("insert", id)
                     }}
                     onRowContextMenu={handleContextMenu}
-                    onUpdateTitle={updateTitle}
                     onBulletClick={handleBulletClick}
                     onToggleCollapse={(id) => toggleCollapse(outlineDoc, id)}
                     onDragHandlePointerDown={startDrag}
@@ -580,14 +819,18 @@ export const OutlineView = ({
           <FormatPanel
             nodeStyle={contextMenuNode.style}
             hasChildren={contextMenuNode.hasChildren}
+            selectionAttributes={selectionAttributes}
             onToggle={handleToggleFormat}
             onClearFormat={handleClearFormat}
             onSetColor={handleSetColor}
             onSetBackground={handleSetBackground}
+            onSetFontFamily={handleSetFontFamily}
             onApplyPreset={handleApplyPreset}
             onCopyMarkdown={handleCopyMarkdown}
             templates={templates}
-            defaultChildTemplateId={contextMenuNode.data?.defaultChildTemplateId as string | undefined}
+            defaultChildTemplateId={
+              contextMenuNode.data?.defaultChildTemplateId as string | undefined
+            }
             onSetDefaultChildTemplate={(id) => {
               if (contextMenu.nodeId)
                 setDefaultChildTemplate(outlineDoc, contextMenu.nodeId, id)

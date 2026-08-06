@@ -34,7 +34,6 @@ import {
   moveNode,
   indentNode,
   outdentNode,
-  updateTitle,
   updateStyle,
   toggleCollapse,
   moveNodeBefore,
@@ -43,8 +42,16 @@ import {
   pasteSubtree,
   getAncestors,
   setDefaultChildTemplate,
+  ensureTitleFragment,
+  writeTitleFromMarks,
+  titleOf,
+  titleProjection,
+  getTitlesMap,
+  updateStyleRecursive,
 } from "./store"
+import { buildClipboardPayload } from "./utils/clipboard"
 import type { ClipboardPayload } from "./utils/clipboard"
+import type { NodeRecord } from "./types"
 
 // ---------------------------------------------------------------------------
 // Helper: create a Y.Doc and populate the nodesMap in one call.
@@ -64,16 +71,33 @@ function makeDoc(
   const doc = new Y.Doc()
   const nodesMap = getNodesMap(doc)
   for (const n of nodes) {
-    nodesMap.set(n.id, {
-      parentId: n.parentId ?? null,
-      title: n.title ?? "",
-      order: n.order ?? 0,
-      collapsed: n.collapsed ?? false,
-      style: (n.style ?? {}) as any,
-      data: (n.data ?? {}) as any,
+    doc.transact(() => {
+      nodesMap.set(n.id, {
+        parentId: n.parentId ?? null,
+        order: n.order ?? 0,
+        collapsed: n.collapsed ?? false,
+        style: (n.style ?? {}) as any,
+        data: (n.data ?? {}) as any,
+      } as any)
+      // The title is CRDT text in the sibling map, never a field on the
+      // record — see titleFragment.ts.
+      ensureTitleFragment(doc, n.id)
+      if (n.title) writeTitleFromMarks(doc, n.id, n.title, undefined)
     })
   }
   return doc
+}
+
+// What useNodesSnapshot builds at runtime: the record with its title
+// materialised. getAncestors and everything else downstream reads this.
+function snapshot(doc: Y.Doc): Map<string, NodeRecord> {
+  const titles = getTitlesMap(doc)
+  return new Map(
+    Array.from(getNodesMap(doc).entries()).map(([id, record]) => [
+      id,
+      { ...record, ...titleProjection(titles.get(id)) },
+    ]),
+  )
 }
 
 function getNode(doc: Y.Doc, id: string) {
@@ -99,7 +123,7 @@ describe("createNode", () => {
     const node = getNode(doc, id)
     expect(node).toBeDefined()
     expect(node!.parentId).toBeNull()
-    expect(node!.title).toBe("Hello")
+    expect(titleOf(doc, id)).toBe("Hello")
   })
 
   it("defaults collapsed=false, style={}, data={}", () => {
@@ -396,19 +420,22 @@ describe("outdentNode", () => {
 })
 
 // ---------------------------------------------------------------------------
-// updateTitle / updateStyle / toggleCollapse
+// title fragment / updateStyle / toggleCollapse
 // ---------------------------------------------------------------------------
 
-describe("updateTitle", () => {
-  it("updates the title field", () => {
+describe("title fragment", () => {
+  it("replaces the title without touching the record", () => {
     const doc = makeDoc([{ id: "a", title: "Old" }])
-    updateTitle(doc, "a", "New")
-    expect(getNode(doc, "a")!.title).toBe("New")
+    const before = getNode(doc, "a")
+    writeTitleFromMarks(doc, "a", "New", undefined)
+    expect(titleOf(doc, "a")).toBe("New")
+    expect(getNode(doc, "a")).toEqual(before)
   })
 
-  it("is a no-op for missing node", () => {
+  it("creates the fragment for a node that has none", () => {
     const doc = makeDoc()
-    updateTitle(doc, "missing", "X") // should not throw
+    writeTitleFromMarks(doc, "missing", "X", undefined) // should not throw
+    expect(titleOf(doc, "missing")).toBe("X")
   })
 })
 
@@ -542,18 +569,22 @@ describe("pasteSubtree", () => {
   })
 
   it("returns empty array for non-existent afterNodeId", () => {
-    const payload: ClipboardPayload = { nodes: [{ title: "X", style: {}, children: [] }] }
+    const payload: ClipboardPayload = {
+      nodes: [{ title: "X", style: {}, children: [] }],
+    }
     const doc = makeDoc()
     expect(pasteSubtree(doc, payload, null, "missing")).toEqual([])
   })
 
   it("inserts single node after anchor when no next sibling", () => {
     const doc = makeDoc([{ id: "anchor", order: 5 }])
-    const payload: ClipboardPayload = { nodes: [{ title: "Pasted", style: {}, children: [] }] }
+    const payload: ClipboardPayload = {
+      nodes: [{ title: "Pasted", style: {}, children: [] }],
+    }
     const ids = pasteSubtree(doc, payload, null, "anchor")
     expect(ids.length).toBe(1)
     const node = getNode(doc, ids[0])!
-    expect(node.title).toBe("Pasted")
+    expect(titleOf(doc, ids[0]!)).toBe("Pasted")
     expect(node.order).toBeGreaterThan(5)
     expect(node.parentId).toBeNull()
   })
@@ -594,7 +625,7 @@ describe("pasteSubtree", () => {
     const rootId = ids[0]
     const children = sortedChildren(doc, rootId)
     expect(children.length).toBe(1)
-    expect(getNode(doc, children[0])!.title).toBe("Child")
+    expect(titleOf(doc, children[0]!)).toBe("Child")
   })
 
   it("returns only root-level pasted node IDs", () => {
@@ -643,7 +674,7 @@ describe("pasteSubtree", () => {
 describe("getAncestors", () => {
   it("returns empty array for a root node", () => {
     const doc = makeDoc([{ id: "root", title: "Root" }])
-    expect(getAncestors(getNodesMap(doc), "root")).toEqual([])
+    expect(getAncestors(snapshot(doc), "root")).toEqual([])
   })
 
   it("returns one ancestor for a direct child of root", () => {
@@ -651,7 +682,7 @@ describe("getAncestors", () => {
       { id: "root", title: "Root" },
       { id: "child", parentId: "root", title: "Child" },
     ])
-    const ancestors = getAncestors(getNodesMap(doc), "child")
+    const ancestors = getAncestors(snapshot(doc), "child")
     expect(ancestors).toEqual([{ id: "root", title: "Root" }])
   })
 
@@ -661,13 +692,70 @@ describe("getAncestors", () => {
       { id: "b", parentId: "a", title: "B" },
       { id: "c", parentId: "b", title: "C" },
     ])
-    const ancestors = getAncestors(getNodesMap(doc), "c")
+    const ancestors = getAncestors(snapshot(doc), "c")
     expect(ancestors.map((a) => a.id)).toEqual(["a", "b"])
   })
 
   it("returns empty array for non-existent id", () => {
     const doc = makeDoc()
-    expect(getAncestors(getNodesMap(doc), "missing")).toEqual([])
+    expect(getAncestors(snapshot(doc), "missing")).toEqual([])
+  })
+
+  it("terminates on a parentId cycle", () => {
+    // Not a hypothetical. `parentId` is whole-record LWW and a merge does not
+    // arbitrate between two different keys, so two peers each dragging the
+    // other's node into it BOTH win: the merged doc really does hold
+    // a.parent = b and b.parent = a. An archive with a hand-edited nodes.json
+    // gets there too. App.tsx calls getAncestors in the render body for the
+    // active row, so an unbounded walk froze the tab rather than slowing it.
+    const doc = makeDoc([
+      { id: "a", title: "A", parentId: "b" },
+      { id: "b", title: "B", parentId: "a" },
+    ])
+    expect(getAncestors(snapshot(doc), "a").map((n) => n.id)).toEqual(["b"])
+  })
+
+  it("terminates on a self-parented node", () => {
+    const doc = makeDoc([{ id: "a", title: "A", parentId: "a" }])
+    expect(getAncestors(snapshot(doc), "a")).toEqual([])
+  })
+})
+
+describe("cycle hazards", () => {
+  // Everything that walks parents or children has to be bounded, for the same
+  // reason getAncestors does. Each of these looped forever before.
+  const cyclicDoc = () =>
+    makeDoc([
+      { id: "root", title: "Root" },
+      { id: "a", title: "A", parentId: "b" },
+      { id: "b", title: "B", parentId: "a" },
+    ])
+
+  it("deleteNode does not recurse forever through a cycle", () => {
+    const doc = cyclicDoc()
+    deleteNode(doc, "a")
+    expect(Array.from(getNodesMap(doc).keys())).toEqual(["root"])
+    expect(Array.from(getTitlesMap(doc).keys())).toEqual(["root"])
+  })
+
+  it("updateStyleRecursive does not recurse forever through a cycle", () => {
+    const doc = cyclicDoc()
+    updateStyleRecursive(doc, "a", { bold: true })
+    expect(getNode(doc, "a")?.style).toEqual({ bold: true })
+    expect(getNode(doc, "b")?.style).toEqual({ bold: true })
+  })
+
+  it("addRootSibling does not walk a cycle forever", () => {
+    const doc = cyclicDoc()
+    const id = addRootSibling(doc, "a")
+    expect(getNode(doc, id)?.parentId).toBe(null)
+  })
+
+  it("buildClipboardPayload does not recurse forever through a cycle", () => {
+    const payload = buildClipboardPayload("a", snapshot(cyclicDoc()))
+    expect(payload.nodes[0]?.title).toBe("A")
+    expect(payload.nodes[0]?.children?.[0]?.title).toBe("B")
+    expect(payload.nodes[0]?.children?.[0]?.children).toEqual([])
   })
 })
 
@@ -683,7 +771,9 @@ describe("setDefaultChildTemplate", () => {
   })
 
   it("removes templateId from data when set to null", () => {
-    const doc = makeDoc([{ id: "node", data: { defaultChildTemplateId: "tpl-abc" } }])
+    const doc = makeDoc([
+      { id: "node", data: { defaultChildTemplateId: "tpl-abc" } },
+    ])
     setDefaultChildTemplate(doc, "node", null)
     expect(getNode(doc, "node")!.data.defaultChildTemplateId).toBeUndefined()
   })
@@ -702,7 +792,9 @@ describe("setDefaultChildTemplate", () => {
   })
 
   it("preserves other data fields when clearing template", () => {
-    const doc = makeDoc([{ id: "node", data: { foo: "bar", defaultChildTemplateId: "tpl" } }])
+    const doc = makeDoc([
+      { id: "node", data: { foo: "bar", defaultChildTemplateId: "tpl" } },
+    ])
     setDefaultChildTemplate(doc, "node", null)
     const data = getNode(doc, "node")!.data
     expect(data.foo).toBe("bar")

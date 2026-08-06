@@ -1,6 +1,12 @@
 import * as Y from "yjs"
-import { NodeYRecord } from "./types"
+import { NodeRecord, NodeYRecord, TitleMark } from "./types"
 import { db } from "./db"
+import {
+  ensureTitleFragment,
+  getTitlesMap,
+  sanitizeTitleFragment,
+  writeTitleFromMarks,
+} from "./titleFragment"
 import type { ClipboardPayload, ClipboardNode } from "./utils/clipboard"
 
 export function getNodesMap(doc: Y.Doc): Y.Map<NodeYRecord> {
@@ -36,6 +42,7 @@ export function createNode(
   id?: string,
   order?: number,
   templateContent?: string,
+  titleMarks?: TitleMark[],
 ): string {
   const nodesMap = getNodesMap(doc)
   const newId = id ?? crypto.randomUUID()
@@ -43,15 +50,25 @@ export function createNode(
   const lastSibling = siblings.at(-1)
   const nodeOrder = order ?? (lastSibling ? lastSibling[1].order + 1 : 0)
   const now = Date.now()
-  nodesMap.set(newId, {
+  const record: NodeYRecord = {
     parentId,
-    title,
     order: nodeOrder,
     collapsed: false,
     style: {},
     data: {},
     createdAt: now,
     modifiedAt: now,
+  }
+  // One transaction for the record and its title fragment. Two would let undo
+  // put the node back without a title, or leave a fragment with no node.
+  // ensureTitleFragment is called here and in the migration/import path, and
+  // nowhere else — ProseMirror must never be the creator of the <title>.
+  doc.transact(() => {
+    nodesMap.set(newId, record)
+    ensureTitleFragment(doc, newId)
+    if (title.length > 0 || titleMarks) {
+      writeTitleFromMarks(doc, newId, title, titleMarks)
+    }
   })
   // Ensure nodeContents entry exists for the editor (fire-and-forget)
   db.nodeContents.put({ nodeId: newId }).catch(console.error)
@@ -61,11 +78,25 @@ export function createNode(
 
 export function deleteNode(doc: Y.Doc, id: string): void {
   const nodesMap = getNodesMap(doc)
+  const titlesMap = getTitlesMap(doc)
   doc.transact(() => {
-    Array.from(nodesMap.entries())
-      .filter(([, n]) => n.parentId === id)
-      .forEach(([childId]) => deleteNode(doc, childId))
-    nodesMap.delete(id)
+    // `seen` is not defensive programming: `parentId` is a plain LWW field on a
+    // whole-record write, so two peers each dragging the other's node into it
+    // produce A.parent = B and B.parent = A after the merge, with both writes
+    // intact. An unguarded walk over that never terminates. See CYCLE NOTE.
+    const seen = new Set<string>()
+    const remove = (nodeId: string) => {
+      if (seen.has(nodeId)) return
+      seen.add(nodeId)
+      Array.from(nodesMap.entries())
+        .filter(([, n]) => n.parentId === nodeId)
+        .forEach(([childId]) => remove(childId))
+      nodesMap.delete(nodeId)
+      // Same transaction as the record, or undo of a delete restores a node
+      // whose title is gone and fragments orphan in the doc forever.
+      titlesMap.delete(nodeId)
+    }
+    remove(id)
   })
   // Note: nodeContents entry intentionally NOT deleted — supports undo restoration
 }
@@ -115,8 +146,11 @@ export function addRootSibling(doc: Y.Doc, refId: string): string {
   const nodesMap = getNodesMap(doc)
   let node = nodesMap.get(refId)
   let nodeId = refId
-  while (node?.parentId) {
+  // Bounded for the same reason getAncestors is — see its CYCLE NOTE.
+  const seen = new Set<string>([refId])
+  while (node?.parentId && !seen.has(node.parentId)) {
     nodeId = node.parentId
+    seen.add(nodeId)
     node = nodesMap.get(nodeId)
   }
   if (!node) return createNode(doc, null)
@@ -180,19 +214,54 @@ export function outdentNode(doc: Y.Doc, id: string): void {
   nodesMap.set(id, { ...node, parentId: parent.parentId, order })
 }
 
-export function updateTitle(doc: Y.Doc, id: string, title: string): void {
-  const nodesMap = getNodesMap(doc)
-  const node = nodesMap.get(id)
-  if (node) nodesMap.set(id, { ...node, title, modifiedAt: Date.now() })
-}
+// Timestamps are not edits: an origin the undo manager does not track, so
+// Cmd+Z never spends a step undoing a modifiedAt bump.
+export const TOUCH_ORIGIN = Symbol("touch-node")
 
-// Advance a node's modifiedAt. Call after any user edit to the node that
-// isn't already routed through updateTitle/updateStyle — e.g. its markdown
-// content changing.
+// Advance a node's modifiedAt. Call after any user edit to the node that isn't
+// already routed through updateStyle — its markdown content changing, or a
+// title editing session ending.
 export function touchNode(doc: Y.Doc, id: string): void {
   const nodesMap = getNodesMap(doc)
   const node = nodesMap.get(id)
-  if (node) nodesMap.set(id, { ...node, modifiedAt: Date.now() })
+  if (node) {
+    doc.transact(
+      () => nodesMap.set(id, { ...node, modifiedAt: Date.now() }),
+      TOUCH_ORIGIN,
+    )
+  }
+}
+
+// The migration is not an edit either — and this one matters. v3's in-place
+// migration ran with origin `null`, which IS the undo manager's default
+// tracked origin, so one Cmd+Z after opening an outline threw the migration
+// away.
+export const MIGRATION_ORIGIN = Symbol("title-migration")
+
+/**
+ * Adopts every node that still carries a legacy `title` on its record into the
+ * titles map. Idempotent and self-healing: the gate is `titles.has(id)`, which
+ * is the state itself and cannot go stale, so this runs on every outline load
+ * and also repairs records written by a build that predates the fragments.
+ *
+ * The legacy `title`/`titleMarks` fields are left on the record on purpose —
+ * stripping them would be a whole-record write per node, and an old build
+ * still running on another device reads them.
+ */
+export function migrateTitles(doc: Y.Doc): void {
+  const nodesMap = getNodesMap(doc)
+  const titles = getTitlesMap(doc)
+  doc.transact(() => {
+    for (const [id, record] of nodesMap.entries()) {
+      if (titles.has(id)) continue
+      ensureTitleFragment(doc, id)
+      const legacy = record as Partial<NodeRecord>
+      if (legacy.title) {
+        writeTitleFromMarks(doc, id, legacy.title, legacy.titleMarks)
+      }
+      sanitizeTitleFragment(doc, id)
+    }
+  }, MIGRATION_ORIGIN)
 }
 
 export function toggleCollapse(doc: Y.Doc, id: string): void {
@@ -263,13 +332,24 @@ export function pasteSubtree(
     nodeParentId: string | null,
     order: number | undefined,
   ): void => {
-    const newId = createNode(doc, nodeParentId, node.title, undefined, order)
-    if (Object.keys(node.style).length > 0) {
+    // A foreign clipboard payload is untrusted: `style` may be missing
+    // entirely, and reading its keys unguarded threw inside doc.transact and
+    // aborted the whole paste. createNode normalizes the marks.
+    const newId = createNode(
+      doc,
+      nodeParentId,
+      node.title,
+      undefined,
+      order,
+      undefined,
+      node.titleMarks,
+    )
+    if (node.style && Object.keys(node.style).length > 0) {
       const n = nodesMap.get(newId)
       if (n) nodesMap.set(newId, { ...n, style: node.style })
     }
     if (nodeParentId === parentId) rootIds.push(newId)
-    for (const child of node.children) {
+    for (const child of node.children ?? []) {
       insertNode(child, newId, undefined)
     }
   }
@@ -288,17 +368,31 @@ export function pasteSubtree(
   return rootIds
 }
 
+// Takes the materialised snapshot, not the Y.Map: the live record has no
+// title any more. Keying a breadcrumb memo on the snapshot also fixes a
+// stale-on-rename bug, since the Y.Map reference never changes.
+//
+// CYCLE NOTE — the `seen` set is load-bearing, not paranoia. `parentId` is
+// whole-record last-writer-wins, and a merge does not arbitrate between two
+// different keys: if one peer drags A into B while another drags B into A,
+// both writes survive and the merged document really does contain
+// A.parent = B, B.parent = A. An archive with a hand-edited nodes.json gets
+// there too. App.tsx calls this in the render body for the active row, so an
+// unbounded walk is a frozen tab, not a slow one.
 export function getAncestors(
-  nodesMap: Y.Map<NodeYRecord>,
+  nodes: Map<string, NodeRecord>,
   id: string,
 ): { id: string; title: string }[] {
   const result: { id: string; title: string }[] = []
+  const seen = new Set<string>([id])
   let currentId = id
   while (true) {
-    const node = nodesMap.get(currentId)
+    const node = nodes.get(currentId)
     if (!node?.parentId) break
-    const parent = nodesMap.get(node.parentId)
+    const parent = nodes.get(node.parentId)
     if (!parent) break
+    if (seen.has(node.parentId)) break
+    seen.add(node.parentId)
     result.unshift({ id: node.parentId, title: parent.title })
     currentId = node.parentId
   }

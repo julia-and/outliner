@@ -6,7 +6,9 @@
   border-bottom: 1px solid var(--border);
   background: var(--bg-surface);
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .iconBtn {
@@ -36,25 +38,125 @@
   background: var(--bullet-empty);
 }
 
-.titleInput {
+/* .titleEditor and .titleText are the two branches of the same control — the
+   live ProseMirror view over the note's title fragment, and the read-only
+   fallback used when no outline doc reached this component — so every
+   box-affecting declaration has to agree between them, line-height included.
+   30px is pinned rather than left to `normal` so a serif or rounded font mark
+   cannot grow the header. */
+.titleEditor,
+.titleText {
   flex: 1;
-  border: none;
-  background: transparent;
-  font: inherit;
+  min-width: 0;
   font-size: 22px;
   font-weight: 600;
+  line-height: 30px;
   color: inherit;
-  outline: none;
   padding: 4px 6px;
   border-radius: 4px;
-  min-width: 0;
 }
 
-.titleInput:focus {
+/* Doubled for the same reason as .pmTitle in OutlineRow.module.css: the
+   unscoped `.ProseMirror { white-space: break-spaces }` that the note
+   editor's theme drags in would otherwise wrap the header title. */
+.titleEditor.titleEditor {
+  white-space: pre;
+  overflow-x: auto;
+  overflow-y: hidden;
+  outline: none;
+  cursor: text;
+  scrollbar-width: none;
+}
+
+.titleEditor.titleEditor::-webkit-scrollbar {
+  display: none;
+}
+
+.titleEditor.titleEditor:focus {
   background: var(--bg-hover);
 }
 
-.titleInput::placeholder {
+/* Same reason as .segment in OutlineRow.module.css, and the same value, so the
+   two branches of this control keep measuring alike: an inline box computes
+   its half-leading from its own font metrics, so a mark that changes the family
+   or the size stretches the line box if it inherits the 30px above. */
+.titleEditor.titleEditor > * {
+  line-height: 1;
+}
+
+.titleEditor.titleEditor code {
+  font-family: "Fira Code", Menlo, Monaco, "Courier New", Courier, monospace;
+  font-size: 0.9em;
+  background: var(--bg-hover);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+
+.titleEditor.titleEditor [data-placeholder]::before {
+  content: attr(data-placeholder);
+  color: var(--text-secondary);
+  font-weight: 400;
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+/* Row-level strikethrough. `text-decoration` is inherited by descendant
+   inline boxes and cannot be switched off by one, which is exactly what a
+   `strikethrough: false` mark has to do — so notStrikethrough's own span
+   (titleSchema.ts renders it as `<span style="text-decoration:none">`) is
+   promoted to an inline-block, which starts a fresh decoration context. */
+.struck.struck {
+  text-decoration: line-through;
+}
+
+.struck.struck span[style*="text-decoration"] {
+  display: inline-block;
+  text-decoration: none;
+}
+
+/* "Sync title style" off. The row's NodeStyle is already dropped by the
+   caller; this is the mark layer, which renders as real elements and inline
+   CSS and so needs to be overridden rather than omitted. */
+.noSync.noSync strong {
+  font-weight: inherit;
+}
+
+.noSync.noSync em {
+  font-style: inherit;
+}
+
+.noSync.noSync s {
+  text-decoration: none;
+}
+
+.noSync.noSync code {
+  font-family: inherit;
+  font-size: inherit;
+  background: none;
+  border-radius: 0;
+  padding: 0;
+}
+
+.noSync.noSync span[style] {
+  color: inherit !important;
+  background-color: inherit !important;
+  font-family: inherit !important;
+  font-weight: inherit !important;
+  font-style: inherit !important;
+  text-decoration: inherit !important;
+}
+
+.titleText {
+  cursor: text;
+  outline: none;
+}
+
+.titleText:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--resizer-active);
+}
+
+.placeholder {
   color: var(--text-secondary);
   font-weight: 400;
 }

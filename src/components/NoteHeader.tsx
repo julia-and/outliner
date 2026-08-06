@@ -1,37 +1,67 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
+import classNames from "classnames"
 import { t } from "@lingui/core/macro"
+import type * as Y from "yjs"
+import type { EditorView } from "@milkdown/prose/view"
 import { OutletNode, NodeStyle } from "../types"
 import { NodeIcon } from "./NodeIcon"
 import { IconPickerPanel } from "./IconPickerPanel"
 import { Popover } from "./Popover"
+import { TitleSegments } from "./OutlineRow"
+import type { TitleToggleKey } from "../titleCommands"
+import { TitleEditor, TitleKeyHandlers } from "./TitleEditor"
 import styles from "./NoteHeader.module.css"
 
 interface NoteHeaderProps {
   node: OutletNode
-  onUpdateTitle: (id: string, title: string) => void
+  /**
+   * The outline doc. The header binds the *same* `Y.XmlFragment` as the
+   * outline row does — two live views over one fragment stay in sync, which is
+   * the whole point of moving titles into Yjs. Without it the header falls
+   * back to read-only segments.
+   */
+  outlineDoc?: Y.Doc
+  undoManager?: Y.UndoManager
   onUpdateStyle: (id: string, style: Partial<NodeStyle>) => void
   syncStyle?: boolean
 }
 
 export const NoteHeader = ({
   node,
-  onUpdateTitle,
+  outlineDoc,
+  undoManager,
   onUpdateStyle,
   syncStyle = true,
 }: NoteHeaderProps) => {
   const [pickerOpen, setPickerOpen] = useState(false)
+  const viewRef = useRef<EditorView | null>(null)
   const s = node.style
 
-  const containerStyle = syncStyle ? {
-    color: s.color,
-    backgroundColor: s.backgroundColor,
-  } : undefined
+  const containerStyle = syncStyle
+    ? {
+        color: s.color,
+        backgroundColor: s.backgroundColor,
+      }
+    : undefined
 
-  const titleStyle = syncStyle ? {
-    fontWeight: s.bold ? 700 : undefined,
-    fontStyle: s.italic ? "italic" : undefined,
-    textDecoration: s.strikethrough ? "line-through" : undefined,
-  } : undefined
+  const titleStyle = syncStyle
+    ? {
+        fontWeight: s.bold ? 700 : undefined,
+        fontStyle: s.italic ? "italic" : undefined,
+        textDecoration: s.strikethrough ? "line-through" : undefined,
+      }
+    : undefined
+
+  const handlers: TitleKeyHandlers = {
+    // The header has no nav/insert mode, so "confirm" and "cancel" are both
+    // just "stop editing". Escape still reaches .editor-outer's own handler —
+    // ProseMirror preventDefaults but never stops propagation — so it goes on
+    // focusing the outline, as it always has.
+    exitInsert: () => viewRef.current?.dom.blur(),
+    // Tab keeps moving focus here. Indenting the note you are reading from its
+    // own header is not a thing anyone asked for.
+    rowStyleOn: (key: TitleToggleKey) => key !== "code" && s[key] === true,
+  }
 
   return (
     <div className={styles.header} style={containerStyle}>
@@ -43,7 +73,11 @@ export const NoteHeader = ({
           <button
             className={styles.iconBtn}
             title={t`Change icon`}
-            style={s.icon ? { color: s.iconColor ?? "var(--text-secondary)" } : undefined}
+            style={
+              s.icon
+                ? { color: s.iconColor ?? "var(--text-secondary)" }
+                : undefined
+            }
           >
             {s.icon ? (
               <NodeIcon name={s.icon} size={28} />
@@ -68,13 +102,55 @@ export const NoteHeader = ({
         />
       </Popover>
 
-      <input
-        className={styles.titleInput}
-        style={titleStyle}
-        value={node.title}
-        onChange={(e) => onUpdateTitle(node.id, e.target.value)}
-        placeholder={t`Untitled`}
-      />
+      {outlineDoc ? (
+        <TitleEditor
+          // Keyed on the node: the header follows the active note, and the
+          // bound fragment has to follow with it.
+          key={node.id}
+          doc={outlineDoc}
+          nodeId={node.id}
+          editable
+          // The header is always editable, so without this every note switch
+          // would pull focus out of the outline and into the title.
+          autoFocus={false}
+          handlers={handlers}
+          undoManager={undoManager}
+          ariaLabel={t`Note title`}
+          placeholder={t`Untitled`}
+          viewRef={viewRef}
+          style={
+            syncStyle
+              ? {
+                  fontWeight: s.bold ? 700 : undefined,
+                  fontStyle: s.italic ? "italic" : undefined,
+                }
+              : undefined
+          }
+          className={classNames(
+            styles.titleEditor,
+            // `text-decoration` cannot be switched off by a descendant, so
+            // row-level strikethrough is a class rather than part of the
+            // inline style above — see the CSS.
+            syncStyle && s.strikethrough && styles.struck,
+            // Marks are a second layer over the same title, so "sync title
+            // style" has to switch them off too or the setting stops meaning
+            // what it says.
+            !syncStyle && styles.noSync,
+          )}
+        />
+      ) : node.title === "" ? (
+        <span className={styles.titleText} style={titleStyle}>
+          <span className={styles.placeholder}>{t`Untitled`}</span>
+        </span>
+      ) : (
+        <TitleSegments
+          title={node.title}
+          marks={syncStyle ? node.titleMarks : undefined}
+          strikethrough={syncStyle && s.strikethrough}
+          className={styles.titleText}
+          style={titleStyle}
+        />
+      )}
     </div>
   )
 }
