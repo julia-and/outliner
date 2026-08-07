@@ -196,6 +196,36 @@ export function setTitleValueMarks(
 }
 
 /**
+ * Drop every title mark over the selection — the selection toolbar's eraser.
+ *
+ * Every mark type in the schema, the negations included: `notBold` is a mark
+ * like any other (titleSchema.ts), and leaving it behind would keep a word
+ * explicitly un-bolded inside a bold row after a "clear formatting".
+ *
+ * The row's NodeStyle is deliberately untouched, so a range inside a bold row
+ * goes back to *being* bold. Resetting the row layer stays with the panel's
+ * "Clear all", whose `clearMarks` path formats the whole title unconditionally
+ * (titleFragment.ts) and so cannot serve a range at all.
+ *
+ * Range-only. A collapsed caret would reach `applyMarkChange`'s storedMarks
+ * branch and arm "erase what I type next", which is not an action anything
+ * offers — the toolbar does not render without a range.
+ *
+ * One transaction reaches the doc rather than the usual two: the removal step
+ * dispatches and the addition step builds no steps at all. That is correct
+ * here — a pure removal changes the mark *count*, which is exactly what
+ * `equalYTextPText` notices.
+ */
+export function clearTitleMarksInSelection(): Command {
+  return (state, dispatch, view) => {
+    if (state.selection.empty) return false
+    if (!dispatch) return true
+    applyMarkChange(state, dispatch, view, Object.values(titleSchema.marks), [])
+    return true
+  }
+}
+
+/**
  * Runs `command` over the whole title when the selection is collapsed.
  *
  * This is for the **panel**, not the keymap. Clicking a button in a menu is a

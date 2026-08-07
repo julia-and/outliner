@@ -785,6 +785,9 @@ export const OutlineView = ({
                     onToggleCollapse={(id) => toggleCollapse(outlineDoc, id)}
                     onDragHandlePointerDown={startDrag}
                     isDragging={dragState?.subtreeIds.has(node.id)}
+                    formatPanelOpen={
+                      contextMenu.open && contextMenu.nodeId === node.id
+                    }
                   />
                 </div>
               )

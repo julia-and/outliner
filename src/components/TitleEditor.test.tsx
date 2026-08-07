@@ -7,7 +7,8 @@
 // destroyed view is inert. Two of these tests exist because they failed first.
 
 import { describe, expect, it } from "vitest"
-import { act, render } from "@testing-library/react"
+import { act } from "@testing-library/react"
+import { renderWithI18n } from "../testUtils"
 import * as Y from "yjs"
 import { TextSelection } from "@milkdown/prose/state"
 import type { EditorView } from "@milkdown/prose/view"
@@ -40,7 +41,9 @@ for (const proto of [Element.prototype, Range.prototype]) {
 
 function mount(doc: Y.Doc, id: string, undoManager?: Y.UndoManager) {
   const viewRef: { current: EditorView | null } = { current: null }
-  const rendered = render(
+  // renderWithI18n, not render: the selection toolbar this mounts uses lingui
+  // macros, which need a provider.
+  const rendered = renderWithI18n(
     <TitleEditor
       doc={doc}
       nodeId={id}
@@ -313,5 +316,129 @@ describe("TitleEditor — chords the view must claim", () => {
     expect(view.state.selection.anchor).toBe(4)
     expect(view.state.selection.head).toBe(end)
     rendered.unmount()
+  })
+})
+
+// Where the pill is positioned is not testable here — jsdom has no layout and
+// every rect above is the same 1x1 stub — so none of this asserts geometry.
+// What it does assert is the part that fails silently in a browser.
+describe("TitleEditor selection toolbar", () => {
+  const toolbars = () => document.querySelectorAll('[role="toolbar"]')
+  const button = (name: string) =>
+    document.querySelector<HTMLElement>(`[role="toolbar"] [aria-label="${name}"]`)!
+
+  function focus(view: EditorView) {
+    act(() => {
+      view.dom.focus()
+    })
+  }
+
+  it("appears over a range and goes away when the caret collapses", () => {
+    const doc = new Y.Doc()
+    const id = createNode(doc, null, "hello world")
+    const { view, rendered } = mount(doc, id)
+    focus(view)
+
+    select(view, 1, 1)
+    expect(toolbars()).toHaveLength(0)
+
+    select(view, 1, 6)
+    expect(toolbars()).toHaveLength(1)
+
+    select(view, 3, 3)
+    expect(toolbars()).toHaveLength(0)
+    rendered.unmount()
+  })
+
+  it("cancels mousedown, so the click never blurs the title", () => {
+    // The one that fails *silently*: let the mousedown through and the
+    // contenteditable blurs, ProseMirror dispatches a selection transaction,
+    // and the range the command was going to format is gone before it runs.
+    const doc = new Y.Doc()
+    const id = createNode(doc, null, "hello world")
+    const { view, rendered } = mount(doc, id)
+    focus(view)
+    select(view, 1, 6)
+
+    const fire = (el: Element) =>
+      !el.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+      )
+
+    for (const name of [
+      "Bold",
+      "Italic",
+      "Strikethrough",
+      "Inline code",
+      "Colors",
+      "Clear formatting",
+    ]) {
+      expect(fire(button(name)), name).toBe(true)
+    }
+    rendered.unmount()
+  })
+
+  it("toggles a mark on the range and relights its own button", () => {
+    // Proves the re-render reaches the pill after its own write. The panel's
+    // notifyTitleViewChanged cannot serve this: it is guarded on !docChanged,
+    // and a mark write is docChanged.
+    const doc = new Y.Doc()
+    const id = createNode(doc, null, "hello world")
+    const { view, rendered } = mount(doc, id)
+    focus(view)
+    select(view, 1, 6)
+
+    expect(button("Bold").getAttribute("aria-pressed")).toBe("false")
+    act(() => {
+      button("Bold").click()
+    })
+
+    expect(marksOf(doc, id)).toEqual([{ bold: true, from: 0, to: 5 }])
+    expect(button("Bold").getAttribute("aria-pressed")).toBe("true")
+    rendered.unmount()
+  })
+
+  it("erases only the selected range, and the fragment agrees", () => {
+    // The fragment, not just the view: a removal that never reaches the
+    // Y.XmlText looks correct on screen and is gone on the next remount.
+    const doc = new Y.Doc()
+    const id = createNode(doc, null, "hello world")
+    const { view, rendered } = mount(doc, id)
+    focus(view)
+
+    select(view, 1, 12)
+    act(() => {
+      runTitleCommand(view, toggleTitleMark("bold", false))
+    })
+    select(view, 1, 6)
+    act(() => {
+      button("Clear formatting").click()
+    })
+
+    expect(titleOf(doc, id)).toBe("hello world")
+    expect(marksOf(doc, id)).toEqual([{ bold: true, from: 5, to: 11 }])
+    rendered.unmount()
+  })
+
+  it("shows on the focused view only, with two mounted over one fragment", () => {
+    // The note header binds the same fragment as the active row, so this is the
+    // real configuration. It is also what stops the architecture being
+    // "simplified" back into a titleViewRegistry lookup, which holds one
+    // nodeId-keyed slot and could not tell these two apart.
+    const doc = new Y.Doc()
+    const id = createNode(doc, null, "hello world")
+    const row = mount(doc, id)
+    const header = mount(doc, id)
+
+    focus(row.view)
+    select(row.view, 1, 6)
+    select(header.view, 1, 6)
+    expect(toolbars()).toHaveLength(1)
+
+    focus(header.view)
+    expect(toolbars()).toHaveLength(1)
+
+    row.rendered.unmount()
+    header.rendered.unmount()
   })
 })

@@ -137,6 +137,12 @@ interface OutlineRowProps {
    */
   onMoveActive?: (direction: "up" | "down") => boolean
   isDragging?: boolean
+  /**
+   * This row's context menu is open. One formatting surface at a time: an
+   * explicit right-click is the more specific request, so the panel wins and
+   * the selection toolbar stands down.
+   */
+  formatPanelOpen?: boolean
 }
 
 export const OutlineRow = ({
@@ -154,6 +160,7 @@ export const OutlineRow = ({
   onExitInsert,
   onMoveActive,
   isDragging,
+  formatPanelOpen,
 }: OutlineRowProps) => {
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
@@ -266,6 +273,7 @@ export const OutlineRow = ({
             handlers={handlers}
             undoManager={undoManager}
             registerAsActive
+            suppressToolbar={formatPanelOpen}
             onDestroy={handleEditorDestroyed}
             ariaLabel={t`Item title`}
             className={classNames(

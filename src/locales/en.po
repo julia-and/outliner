@@ -74,12 +74,17 @@ msgstr ""
 msgid "Advanced"
 msgstr ""
 
+#: src/components/SelectionToolbar.tsx:162
+msgid "Background color"
+msgstr "Background color"
+
 #: src/components/FormatPanel.tsx:186
 msgid "Background Color"
 msgstr ""
 
 #. placeholder {0}: colorLabel(color)
 #: src/components/FormatPanel.tsx:204
+#: src/components/SelectionToolbar.tsx:167
 msgid "Background color: {0}"
 msgstr ""
 
@@ -88,6 +93,7 @@ msgid "Blue"
 msgstr ""
 
 #: src/components/FormatPanel.tsx:101
+#: src/components/SelectionToolbar.tsx:75
 #: src/utils/shortcuts.ts:109
 msgid "Bold"
 msgstr ""
@@ -130,6 +136,11 @@ msgstr ""
 msgid "Clear all"
 msgstr ""
 
+#: src/components/SelectionToolbar.tsx:346
+#: src/components/SelectionToolbar.tsx:347
+msgid "Clear formatting"
+msgstr "Clear formatting"
+
 #: src/components/KeyboardShortcuts.tsx:158
 msgid "Click a shortcut to remap · Esc to close"
 msgstr ""
@@ -159,6 +170,11 @@ msgstr ""
 #: src/utils/shortcuts.ts:66
 msgid "Collapse / parent"
 msgstr ""
+
+#: src/components/SelectionToolbar.tsx:318
+#: src/components/SelectionToolbar.tsx:319
+msgid "Colors"
+msgstr "Colors"
 
 #: src/components/CommandPalette.tsx:167
 msgid "Command palette"
@@ -260,6 +276,10 @@ msgstr ""
 msgid "Font"
 msgstr "Font"
 
+#: src/components/SelectionToolbar.tsx:285
+msgid "Format selection"
+msgstr "Format selection"
+
 #: src/components/KeyboardShortcuts.tsx:102
 msgid "Formatting"
 msgstr ""
@@ -347,6 +367,7 @@ msgid "Indent"
 msgstr ""
 
 #: src/components/FormatPanel.tsx:138
+#: src/components/SelectionToolbar.tsx:78
 msgid "Inline code"
 msgstr "Inline code"
 
@@ -363,11 +384,12 @@ msgid "Insert time"
 msgstr ""
 
 #: src/components/FormatPanel.tsx:113
+#: src/components/SelectionToolbar.tsx:76
 #: src/utils/shortcuts.ts:110
 msgid "Italic"
 msgstr ""
 
-#: src/components/OutlineRow.tsx:270
+#: src/components/OutlineRow.tsx:278
 msgid "Item title"
 msgstr "Item title"
 
@@ -515,6 +537,7 @@ msgid "Placeholders"
 msgstr ""
 
 #: src/components/FormatPanel.tsx:246
+#: src/components/SelectionToolbar.tsx:173
 msgid "Presets"
 msgstr ""
 
@@ -627,6 +650,7 @@ msgid "Start outlining"
 msgstr ""
 
 #: src/components/FormatPanel.tsx:125
+#: src/components/SelectionToolbar.tsx:77
 #: src/utils/shortcuts.ts:111
 msgid "Strikethrough"
 msgstr ""
@@ -680,12 +704,17 @@ msgstr ""
 msgid "Text"
 msgstr ""
 
+#: src/components/SelectionToolbar.tsx:151
+msgid "Text color"
+msgstr "Text color"
+
 #: src/components/FormatPanel.tsx:157
 msgid "Text Color"
 msgstr ""
 
 #. placeholder {0}: colorLabel(color)
 #: src/components/FormatPanel.tsx:175
+#: src/components/SelectionToolbar.tsx:156
 msgid "Text color: {0}"
 msgstr ""
 
@@ -721,7 +750,7 @@ msgstr ""
 #: src/components/NoteHeader.tsx:143
 #: src/components/OutlineSwitcher.tsx:61
 #: src/components/OutlineSwitcher.tsx:154
-#: src/components/OutlineView.tsx:811
+#: src/components/OutlineView.tsx:814
 msgid "Untitled"
 msgstr ""
 
