@@ -114,6 +114,30 @@ function pasteFlattenPlugin(): Plugin {
   })
 }
 
+/**
+ * Emptying the title drops its stored marks.
+ *
+ * `TextSelection.replace` calls `tr.ensureMarks($from.marksAcross($to))` when
+ * it deletes a selection (prosemirror-state), so wiping a title that was
+ * uniformly `code` leaves `code` on the caret and the next character typed
+ * comes back monospaced. That is the right call inside a document body, where
+ * deleting a bold word and retyping it should stay bold. A title is one short
+ * line, and select-all-then-delete reads as "reset this row".
+ *
+ * Only a transaction that *empties* a non-empty title clears them, so Cmd+B on
+ * an already-empty title still applies to what gets typed next.
+ */
+function clearMarksOnEmptyPlugin(): Plugin {
+  return new Plugin({
+    appendTransaction(_transactions, oldState, newState) {
+      if (newState.doc.textContent.length > 0) return null
+      if (oldState.doc.textContent.length === 0) return null
+      if (!newState.storedMarks?.length) return null
+      return newState.tr.setStoredMarks([])
+    },
+  })
+}
+
 const placeholderPluginKey = new PluginKey("title-placeholder")
 
 /** `content: attr(data-placeholder)` on the empty block. See the CSS. */
@@ -501,6 +525,7 @@ export const TitleEditor = ({
       titleKeymapPlugin(handlersRef, undoManager),
       backtickCodeRule(),
       pasteFlattenPlugin(),
+      clearMarksOnEmptyPlugin(),
     ]
     if (undoManager) plugins.push(titleUndoPlugin(undoManager))
     if (placeholder) plugins.push(placeholderPlugin(placeholder))

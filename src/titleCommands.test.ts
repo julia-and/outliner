@@ -5,6 +5,7 @@ import type { EditorView } from "@milkdown/prose/view"
 import { titleSchema } from "./titleSchema"
 import {
   attributesOfMarks,
+  overWholeTitle,
   runTitleCommand,
   setTitleValueMarks,
   titleMarksAt,
@@ -324,5 +325,86 @@ describe("titleSelectionAttributes", () => {
     const state = select(stateOf([{ text: "hello" }]), 3)
 
     expect(titleSelectionAttributes(asView(state))).toEqual({})
+  })
+})
+
+describe("overWholeTitle", () => {
+  it("formats the whole title from a collapsed caret", () => {
+    // The panel's buttons are a deliberate act on the row the menu was opened
+    // over. Arming storedMarks answered them with nothing visible happening.
+    const state = select(stateOf([{ text: "hello" }]), 3)
+
+    const next = run(state, overWholeTitle(toggleTitleMark("bold")))
+
+    expect(hasMark(next, "bold", 1, 6)).toBe(true)
+    expect(next.storedMarks ?? []).toEqual([])
+  })
+
+  it("carries a value mark across the whole title too", () => {
+    const preset = PRESETS.find((p) => p.color.startsWith("var(--preset-"))!
+    const state = select(stateOf([{ text: "hello" }]), 1)
+
+    const next = run(
+      state,
+      overWholeTitle(
+        setTitleValueMarks({
+          color: preset.color,
+          backgroundColor: preset.backgroundColor,
+        }),
+      ),
+    )
+
+    expect(attributesOfMarks(titleMarksAt(select(next, 1, 6)))).toEqual({
+      color: preset.color,
+      backgroundColor: preset.backgroundColor,
+    })
+  })
+
+  it("leaves a real selection alone", () => {
+    const state = select(stateOf([{ text: "hello world" }]), 1, 6)
+
+    const next = run(state, overWholeTitle(toggleTitleMark("bold")))
+
+    expect(hasMark(next, "bold", 1, 6)).toBe(true)
+    expect(hasMark(next, "bold", 6, 12)).toBe(false)
+  })
+
+  it("reports the whole title's marks from a bare caret", () => {
+    // Reading has to agree with writing, or the Bold button lights up over a
+    // half-bold title and then bolds the other half.
+    const half = select(
+      stateOf([{ text: "hel", marks: [mark("bold")] }, { text: "lo" }]),
+      2,
+    )
+    expect(titleSelectionAttributes(asView(half))).toEqual({})
+
+    const whole = select(stateOf([{ text: "hello", marks: [mark("bold")] }]), 2)
+    expect(titleSelectionAttributes(asView(whole))).toEqual({ bold: true })
+  })
+
+  it("defers to an armed caret rather than widening", () => {
+    // A pending Cmd+B is an explicit "this applies to what I type next", and
+    // the panel is showing it as lit. Widening would answer the click by
+    // formatting the row instead of cancelling the pending mark.
+    const armed = run(
+      select(stateOf([{ text: "hello" }]), 3),
+      toggleTitleMark("bold"),
+    )
+    expect(armed.storedMarks?.map((m) => m.type.name)).toEqual(["bold"])
+
+    const next = run(armed, overWholeTitle(toggleTitleMark("bold")))
+
+    expect(next.storedMarks ?? []).toEqual([])
+    expect(hasMark(next, "bold", 1, 6)).toBe(false)
+  })
+
+  it("keeps the storedMarks path on an empty title", () => {
+    // Nothing to widen to, and arming the caret is the only thing that can
+    // work there: type into a blank row and it comes out bold.
+    const state = stateOf([])
+
+    const next = run(state, overWholeTitle(toggleTitleMark("bold")))
+
+    expect(attributesOfMarks(next.storedMarks ?? [])).toEqual({ bold: true })
   })
 })

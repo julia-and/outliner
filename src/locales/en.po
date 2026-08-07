@@ -135,8 +135,12 @@ msgid "Click a shortcut to remap · Esc to close"
 msgstr ""
 
 #: src/components/FormatPanel.tsx:83
-msgid "Click to apply to the selected text"
-msgstr "Click to apply to the selected text"
+#~ msgid "Click to apply to the selected text"
+#~ msgstr "Click to apply to the selected text"
+
+#: src/components/FormatPanel.tsx:83
+msgid "Click to apply to the selected text, or the whole title"
+msgstr "Click to apply to the selected text, or the whole title"
 
 #: src/components/KeyboardShortcuts.tsx:198
 msgid "Click to remap"
@@ -244,7 +248,7 @@ msgstr ""
 msgid "Export to file"
 msgstr ""
 
-#: src/components/OutlineView.tsx:694
+#: src/components/OutlineView.tsx:697
 msgid "Filter..."
 msgstr ""
 
@@ -261,8 +265,12 @@ msgid "Formatting"
 msgstr ""
 
 #: src/components/FormatPanel.tsx:308
-msgid "Formatting applies to the selected text"
-msgstr "Formatting applies to the selected text"
+#~ msgid "Formatting applies to the selected text"
+#~ msgstr "Formatting applies to the selected text"
+
+#: src/components/FormatPanel.tsx:308
+msgid "Formatting applies to the selected text, or the whole title"
+msgstr "Formatting applies to the selected text, or the whole title"
 
 #: src/editor/calloutPlugin.ts:14
 msgid "Gray"
@@ -452,7 +460,7 @@ msgstr ""
 msgid "No matches"
 msgstr ""
 
-#: src/components/OutlineView.tsx:742
+#: src/components/OutlineView.tsx:745
 msgid "No results for \"{filterText}\""
 msgstr ""
 
@@ -614,7 +622,7 @@ msgstr "Stacked"
 msgid "Start locally"
 msgstr ""
 
-#: src/components/OutlineView.tsx:659
+#: src/components/OutlineView.tsx:662
 msgid "Start outlining"
 msgstr ""
 
@@ -713,7 +721,7 @@ msgstr ""
 #: src/components/NoteHeader.tsx:143
 #: src/components/OutlineSwitcher.tsx:61
 #: src/components/OutlineSwitcher.tsx:154
-#: src/components/OutlineView.tsx:808
+#: src/components/OutlineView.tsx:811
 msgid "Untitled"
 msgstr ""
 

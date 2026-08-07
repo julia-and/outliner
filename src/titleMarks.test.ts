@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { toSegments, normalize, effectiveAttributes } from "./titleMarks"
 import type { TitleMark } from "./types"
-import { COLOR_PALETTE } from "./utils/palette"
+import { COLOR_PALETTE, PRESETS } from "./utils/palette"
 
 const BLUE = COLOR_PALETTE[8] as string // "var(--color-blue)"
 
@@ -119,7 +119,7 @@ describe("toSegments coalescing", () => {
 // ---------------------------------------------------------------------------
 
 describe("normalize", () => {
-  it("rejects a color outside COLOR_PALETTE", () => {
+  it("rejects a color outside ALLOWED_COLORS", () => {
     const marks: TitleMark[] = [
       { from: 0, to: 4, color: "url(https://evil.example/x)", bold: true },
     ]
@@ -127,7 +127,7 @@ describe("normalize", () => {
     expect(warn).toHaveBeenCalled()
   })
 
-  it("rejects a backgroundColor outside COLOR_PALETTE and drops the empty mark", () => {
+  it("rejects a backgroundColor outside ALLOWED_COLORS and drops the empty mark", () => {
     const marks: TitleMark[] = [{ from: 0, to: 4, backgroundColor: "#ff0000" }]
     expect(normalize(marks, 10)).toBeUndefined()
   })
@@ -135,6 +135,25 @@ describe("normalize", () => {
   it("keeps a color that is in COLOR_PALETTE", () => {
     const marks: TitleMark[] = [{ from: 0, to: 4, color: BLUE }]
     expect(normalize(marks, 10)).toEqual([{ from: 0, to: 4, color: BLUE }])
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  // The whitelist is ALLOWED_COLORS, not COLOR_PALETTE: a preset's
+  // `var(--preset-*)` tokens are legal on a range but are deliberately not
+  // swatches. Building the set from COLOR_PALETTE silently deleted the colour
+  // off every preset applied to a selection.
+  it("keeps preset colours, which are not COLOR_PALETTE members", () => {
+    for (const preset of PRESETS) {
+      const marks: TitleMark[] = [
+        {
+          from: 0,
+          to: 4,
+          color: preset.color,
+          backgroundColor: preset.backgroundColor,
+        },
+      ]
+      expect(normalize(marks, 10)).toEqual(marks)
+    }
     expect(warn).not.toHaveBeenCalled()
   })
 

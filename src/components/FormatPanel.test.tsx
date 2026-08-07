@@ -191,7 +191,9 @@ describe("FormatPanel", () => {
     const code = screen.getByRole("button", { name: "Inline code" })
     expect((code as HTMLButtonElement).disabled).toBe(false)
     expect(
-      screen.getByText("Formatting applies to the selected text"),
+      screen.getByText(
+        "Formatting applies to the selected text, or the whole title",
+      ),
     ).toBeTruthy()
   })
 

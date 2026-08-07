@@ -24,7 +24,7 @@
 import * as Y from "yjs"
 import type { MarkAttributes, Segment, TitleMark } from "./types"
 import { normalize, toSegments } from "./titleMarks"
-import { COLOR_PALETTE } from "./utils/palette"
+import { ALLOWED_COLORS } from "./utils/palette"
 import { isFontFamilyKey } from "./utils/fonts"
 import {
   NEGATED_MARKS,
@@ -34,7 +34,7 @@ import {
   type NegatableKey,
 } from "./titleSchema"
 
-const COLOR_SET = new Set<string>(COLOR_PALETTE)
+const COLOR_SET = new Set<string>(ALLOWED_COLORS)
 const MARK_NAME_SET = new Set(TITLE_MARK_NAMES)
 const VALUE_MARK_SET = new Set<string>(VALUE_MARKS)
 const NEGATED_TO_KEY = new Map<string, NegatableKey>(
