@@ -67,12 +67,17 @@ msgstr "Legg til sidepunkt"
 msgid "Advanced"
 msgstr "Avansert"
 
+#: src/components/SelectionToolbar.tsx:162
+msgid "Background color"
+msgstr "Bakgrunnsfarge"
+
 #: src/components/FormatPanel.tsx:186
 msgid "Background Color"
 msgstr "Bakgrunnsfarge"
 
 #. placeholder {0}: colorLabel(color)
 #: src/components/FormatPanel.tsx:204
+#: src/components/SelectionToolbar.tsx:167
 msgid "Background color: {0}"
 msgstr "Bakgrunnsfarge: {0}"
 
@@ -81,6 +86,7 @@ msgid "Blue"
 msgstr "Blå"
 
 #: src/components/FormatPanel.tsx:101
+#: src/components/SelectionToolbar.tsx:75
 #: src/utils/shortcuts.ts:109
 msgid "Bold"
 msgstr "Fett skrift"
@@ -123,6 +129,11 @@ msgstr "Endre ikon"
 msgid "Clear all"
 msgstr "Fjern alt"
 
+#: src/components/SelectionToolbar.tsx:346
+#: src/components/SelectionToolbar.tsx:347
+msgid "Clear formatting"
+msgstr "Fjern formatering"
+
 #: src/components/KeyboardShortcuts.tsx:158
 msgid "Click a shortcut to remap · Esc to close"
 msgstr "Klikk en snarvei for å endre · Esc for å lukke"
@@ -152,6 +163,11 @@ msgstr "Kode"
 #: src/utils/shortcuts.ts:66
 msgid "Collapse / parent"
 msgstr "Lukk / overordnet"
+
+#: src/components/SelectionToolbar.tsx:318
+#: src/components/SelectionToolbar.tsx:319
+msgid "Colors"
+msgstr "Farger"
 
 #: src/components/CommandPalette.tsx:167
 msgid "Command palette"
@@ -253,6 +269,10 @@ msgstr "Fokuser editor"
 msgid "Font"
 msgstr "Skrift"
 
+#: src/components/SelectionToolbar.tsx:285
+msgid "Format selection"
+msgstr "Formater merket tekst"
+
 #: src/components/KeyboardShortcuts.tsx:102
 msgid "Formatting"
 msgstr "Formatering"
@@ -340,6 +360,7 @@ msgid "Indent"
 msgstr "Rykk inn"
 
 #: src/components/FormatPanel.tsx:138
+#: src/components/SelectionToolbar.tsx:78
 msgid "Inline code"
 msgstr "Innebygd kode"
 
@@ -356,11 +377,12 @@ msgid "Insert time"
 msgstr "Sett inn tid"
 
 #: src/components/FormatPanel.tsx:113
+#: src/components/SelectionToolbar.tsx:76
 #: src/utils/shortcuts.ts:110
 msgid "Italic"
 msgstr "Kursiv"
 
-#: src/components/OutlineRow.tsx:270
+#: src/components/OutlineRow.tsx:278
 msgid "Item title"
 msgstr "Tittel på punkt"
 
@@ -508,6 +530,7 @@ msgid "Placeholders"
 msgstr "Plassholdere"
 
 #: src/components/FormatPanel.tsx:246
+#: src/components/SelectionToolbar.tsx:173
 msgid "Presets"
 msgstr "Forhåndsinnstillinger"
 
@@ -620,6 +643,7 @@ msgid "Start outlining"
 msgstr "Begynn å skrive"
 
 #: src/components/FormatPanel.tsx:125
+#: src/components/SelectionToolbar.tsx:77
 #: src/utils/shortcuts.ts:111
 msgid "Strikethrough"
 msgstr "Gjennomstreket"
@@ -673,12 +697,17 @@ msgstr "Maler"
 msgid "Text"
 msgstr "Tekst"
 
+#: src/components/SelectionToolbar.tsx:151
+msgid "Text color"
+msgstr "Tekstfarge"
+
 #: src/components/FormatPanel.tsx:157
 msgid "Text Color"
 msgstr "Tekstfarge"
 
 #. placeholder {0}: colorLabel(color)
 #: src/components/FormatPanel.tsx:175
+#: src/components/SelectionToolbar.tsx:156
 msgid "Text color: {0}"
 msgstr "Tekstfarge: {0}"
 
@@ -714,7 +743,7 @@ msgstr "Angre"
 #: src/components/NoteHeader.tsx:143
 #: src/components/OutlineSwitcher.tsx:61
 #: src/components/OutlineSwitcher.tsx:154
-#: src/components/OutlineView.tsx:811
+#: src/components/OutlineView.tsx:814
 msgid "Untitled"
 msgstr "Uten tittel"
 

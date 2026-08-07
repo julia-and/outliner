@@ -5,6 +5,7 @@ import type { EditorView } from "@milkdown/prose/view"
 import { titleSchema } from "./titleSchema"
 import {
   attributesOfMarks,
+  clearTitleMarksInSelection,
   overWholeTitle,
   runTitleCommand,
   setTitleValueMarks,
@@ -268,6 +269,80 @@ describe("setTitleValueMarks", () => {
     expect(next.storedMarks?.map((m) => m.attrs.value)).toEqual([
       "var(--color-blue)",
     ])
+  })
+})
+
+describe("clearTitleMarksInSelection", () => {
+  it("strips every kind of mark over the range and nothing outside it", () => {
+    const state = select(
+      stateOf([
+        {
+          text: "hello",
+          marks: [
+            mark("bold"),
+            mark("italic"),
+            mark("strikethrough"),
+            mark("code"),
+            mark("color", { value: "var(--color-red)" }),
+            mark("backgroundColor", { value: "var(--color-yellow)" }),
+            mark("fontFamily", { value: "mono" }),
+          ],
+        },
+        { text: " world", marks: [mark("bold")] },
+      ]),
+      1,
+      6,
+    )
+
+    const next = run(state, clearTitleMarksInSelection())
+
+    expect(attributesOfMarks(titleMarksAt(select(next, 1, 6)))).toEqual({})
+    expect(hasMark(next, "bold", 6, 12)).toBe(true)
+  })
+
+  it("removes the negations too, or the row style stays overridden", () => {
+    // "Clear formatting" on a word inside a bold row has to give the word back
+    // to the row. A surviving notBold would leave it un-bolded forever.
+    const state = select(
+      stateOf([{ text: "hello", marks: [mark("notBold")] }]),
+      1,
+      6,
+    )
+
+    const next = run(state, clearTitleMarksInSelection())
+
+    expect(hasMark(next, "notBold", 1, 6)).toBe(false)
+    expect(attributesOfMarks(titleMarksAt(select(next, 1, 6)))).toEqual({})
+  })
+
+  it("dispatches exactly once, so it is one undo step", () => {
+    // applyMarkChange's second step builds no steps for a pure removal and
+    // bails before dispatching. Two would still be one undo step inside the
+    // 500ms capture window, but only by accident.
+    const state = select(
+      stateOf([{ text: "hello", marks: [mark("bold")] }]),
+      1,
+      6,
+    )
+
+    let count = 0
+    clearTitleMarksInSelection()(state, () => {
+      count += 1
+    })
+
+    expect(count).toBe(1)
+  })
+
+  it("declines a collapsed caret rather than arming an erase", () => {
+    const state = select(stateOf([{ text: "hello", marks: [mark("bold")] }]), 3)
+
+    let count = 0
+    expect(
+      clearTitleMarksInSelection()(state, () => {
+        count += 1
+      }),
+    ).toBe(false)
+    expect(count).toBe(0)
   })
 })
 

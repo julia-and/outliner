@@ -27,68 +27,85 @@ export const COLOR_PALETTE = [
 // Presets are pairs of a text and a background colour, most of them
 // `var(--preset-*)` tokens that are deliberately NOT swatches in the palette
 // above — they only make sense together.
+//
+// `short` is what fits in the selection toolbar's round chips, where `label`
+// becomes the tooltip. Hand-picked rather than `label[0]`: the initials collide
+// three ways (Success/Soothing/Solar, Red Light/Royals/Rusty).
 export const PRESETS: {
   label: string
+  short: string
   color: string
   backgroundColor: string
 }[] = [
   {
     label: "Green Light",
+    short: "G",
     color: "var(--preset-green-light-fg)",
     backgroundColor: "var(--preset-green-light-bg)",
   },
   {
     label: "Yellow Light",
+    short: "Y",
     color: "var(--preset-yellow-light-fg)",
     backgroundColor: "var(--preset-yellow-light-bg)",
   },
   {
     label: "Red Light",
+    short: "R",
     color: "var(--preset-red-light-fg)",
     backgroundColor: "var(--preset-red-light-bg)",
   },
   {
     label: "Success",
+    short: "Su",
     color: "var(--color-white)",
     backgroundColor: "var(--color-green)",
   },
   {
     label: "Warning",
+    short: "W",
     color: "var(--preset-dark)",
     backgroundColor: "var(--color-yellow)",
   },
   {
     label: "Danger!",
+    short: "D",
     color: "var(--color-white)",
     backgroundColor: "var(--color-rose)",
   },
   {
     label: "Soothing",
+    short: "So",
     color: "var(--preset-soothing-fg)",
     backgroundColor: "var(--preset-soothing-bg)",
   },
   {
     label: "Royals",
+    short: "Ro",
     color: "var(--color-white)",
     backgroundColor: "var(--color-purple)",
   },
   {
     label: "Solar",
+    short: "Sl",
     color: "var(--preset-dark)",
     backgroundColor: "var(--color-orange)",
   },
   {
     label: "Invert",
+    short: "Iv",
     color: "var(--color-white)",
     backgroundColor: "var(--color-black)",
   },
   {
     label: "Console",
+    short: "C",
     color: "var(--color-green)",
     backgroundColor: "var(--preset-dark)",
   },
   {
     label: "Rusty",
+    short: "Ru",
     color: "var(--color-orange)",
     backgroundColor: "var(--preset-rusty-bg)",
   },

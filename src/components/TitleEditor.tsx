@@ -30,7 +30,7 @@
 //     redo, Home and End included. (In nav mode ProseMirror runs no edit
 //     handler at all, so the container keeps every chord.)
 
-import React, { useEffect, useRef } from "react"
+import React, { useEffect, useReducer, useRef, useState } from "react"
 import type * as Y from "yjs"
 import {
   EditorState,
@@ -65,6 +65,7 @@ import {
 import { touchNode } from "../nodeOps"
 import { getBindings, IS_MAC, matchesBinding } from "../utils/shortcuts"
 import { currentDateString, currentTimeString } from "../utils/dateTime"
+import { TitleSelectionToolbar } from "./SelectionToolbar"
 
 // --- Commands ---------------------------------------------------------------
 //
@@ -454,6 +455,12 @@ export interface TitleEditorProps {
   viewRef?: React.MutableRefObject<EditorView | null>
   /** Called from the view's teardown, after it is destroyed. */
   onDestroy?: () => void
+  /**
+   * Hide the selection toolbar. The row's context menu is the one thing that
+   * sets it: two formatting surfaces over the same range at once is noise, and
+   * the panel is the more specific answer to an explicit right-click.
+   */
+  suppressToolbar?: boolean
 }
 
 export const TitleEditor = ({
@@ -470,8 +477,18 @@ export const TitleEditor = ({
   style,
   viewRef,
   onDestroy,
+  suppressToolbar,
 }: TitleEditorProps) => {
   const hostRef = useRef<HTMLDivElement>(null)
+  // The view as React state, for the toolbar below. `localViewRef` cannot serve
+  // it: a ref assignment renders nothing, and the toolbar has to appear on the
+  // commit the view mounts.
+  const [view, setView] = useState<EditorView | null>(null)
+  // Nothing else in React notices that the selection, `storedMarks` or the DOM
+  // focus moved — none of them write to the Y.Doc, so the outline snapshot does
+  // not move either, and the toolbar reads all three. `useReducer`'s dispatch is
+  // referentially stable, so no effect dep churns on it.
+  const [, bump] = useReducer((n: number) => n + 1, 0)
   const localViewRef = useRef<EditorView | null>(null)
   const editableRef = useRef(editable)
   const dirtyRef = useRef(false)
@@ -547,11 +564,23 @@ export const TitleEditor = ({
           if (registerAsActive && !transaction.docChanged) {
             notifyTitleViewChanged()
           }
+          // Unconditional, unlike the guard above. The toolbar's own clicks ARE
+          // docChanged, and it has to re-read its button states after them.
+          bump()
         },
       },
     )
     localViewRef.current = view
+    setView(view)
     freshRef.current = true
+    // `mount: host` makes the host itself the contenteditable, so
+    // `view.dom === host`. focus and blur do not bubble and dispatch no
+    // transaction, so these two listeners are the whole focus signal — and
+    // `view.hasFocus()` is what arbitrates between this toolbar and the note
+    // header's over the same fragment.
+    const onFocusChange = () => bump()
+    host.addEventListener("focus", onFocusChange)
+    host.addEventListener("blur", onFocusChange)
     // Both published before destroy is ever possible, and both cleared below
     // before it happens: the panel must never reach a view whose docView is
     // already gone.
@@ -560,10 +589,13 @@ export const TitleEditor = ({
 
     const mounted = view
     return () => {
+      host.removeEventListener("focus", onFocusChange)
+      host.removeEventListener("blur", onFocusChange)
       if (viewRef) viewRef.current = null
       if (registerAsActive) unregisterTitleView(mounted)
       mounted.destroy()
       localViewRef.current = null
+      setView(null)
       // `modifiedAt` is read nowhere in src/, so this is hygiene rather than a
       // visible feature — but touchNode runs on its own untracked origin,
       // because a timestamp must never become an undo step.
@@ -605,13 +637,27 @@ export const TitleEditor = ({
   }, [editable, doc, nodeId, autoFocus])
 
   return (
-    <div
-      ref={hostRef}
-      style={style}
-      onMouseDown={(e) => {
-        if (editableRef.current || e.button !== 0) return
-        pendingClickRef.current = { left: e.clientX, top: e.clientY }
-      }}
-    />
+    <>
+      <div
+        ref={hostRef}
+        style={style}
+        onMouseDown={(e) => {
+          if (editableRef.current || e.button !== 0) return
+          pendingClickRef.current = { left: e.clientX, top: e.clientY }
+        }}
+      />
+      {/* Renders nothing in place — the toolbar is a FloatingPortal. It lives
+          here rather than in OutlineView because that is exactly what makes it
+          work for the note header too: it holds `view` directly and never
+          competes for titleViewRegistry's single nodeId-keyed slot. It also
+          unmounts in the same commit as this component, which is the whole
+          answer to the virtualizer destroying an active row's view. */}
+      <TitleSelectionToolbar
+        view={view}
+        suppressed={suppressToolbar}
+        rowStyleOn={handlers.rowStyleOn}
+        undoManager={undoManager}
+      />
+    </>
   )
 }
