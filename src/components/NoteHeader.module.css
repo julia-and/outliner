@@ -102,6 +102,13 @@
   pointer-events: none;
 }
 
+/* Enclose the code chip in a background band — see OutlineRow.module.css for
+   why the band is padded rather than the metrics matched. Bigger here because
+   the header's type is bigger, so the gap between the two content areas is. */
+.titleEditor.titleEditor span[style*="background-color"] {
+  padding-block: 4px;
+}
+
 /* Row-level strikethrough. `text-decoration` is inherited by descendant
    inline boxes and cannot be switched off by one, which is exactly what a
    `strikethrough: false` mark has to do — so notStrikethrough's own span

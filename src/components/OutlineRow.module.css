@@ -198,6 +198,22 @@
   padding: 0 3px;
 }
 
+/* A background mark has to enclose whatever sits on it.
+   An inline box's painted height is its font's content area, so a code chip
+   (Fira Code 0.9em) and the text around it (Inter 1em) paint different heights
+   from the same line: measured, the chip started 2px below the band and ended
+   1px past it, which reads as a misaligned chip. Chasing equal metrics is not
+   possible — a fontFamily mark can change the surrounding font to anything —
+   so the band is padded to cover instead.
+
+   Vertical padding on an INLINE box paints without touching the line box, so
+   the 32px row the virtualizer pins is unaffected. Horizontal stays 0: two
+   adjacent runs of the same colour must still meet seamlessly. */
+.pmTitle.pmTitle span[style*="background-color"],
+.segments span[style*="background-color"] {
+  padding-block: 3px;
+}
+
 /* Row-level strikethrough. It cannot live on .row: `text-decoration` is
    inherited by every descendant inline box and a descendant cannot switch it
    off, which is exactly what a `strikethrough: false` mark has to do. The
