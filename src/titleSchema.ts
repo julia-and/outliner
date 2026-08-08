@@ -27,6 +27,7 @@
 
 import { Schema, type MarkSpec } from "@milkdown/prose/model"
 import { fontStack } from "./utils/fonts"
+import { LOCAL_TINT_MIX } from "./utils/palette"
 
 // Marks whose value comes from a whitelist (COLOR_PALETTE / FONT_FAMILIES).
 // Paste never produces them directly, hence the empty parseDOM: an arbitrary
@@ -90,13 +91,33 @@ export const titleSchema = new Schema({
       toDOM: () => ["span", { style: "text-decoration:none" }, 0],
       parseDOM: [],
     },
+    // Each colour mark also republishes what it painted, as the inheriting
+    // custom properties a nested link or code chip derives from — the same
+    // thing localColorVars does for the static branch. See styles.css :root.
+    color: valueMark(
+      (value) => `color:${value};--local-fg:${value};--local-mix:${LOCAL_TINT_MIX}`,
+    ),
+    backgroundColor: valueMark(
+      (value) =>
+        `background-color:${value};--local-bg:${value};--local-mix:${LOCAL_TINT_MIX}`,
+    ),
+    fontFamily: valueMark((value) => `font-family:${fontStack(value)}`),
+    // LAST, and that is a fourth load-bearing rule.
+    //
+    // Declaration order is mark rank, and rank is DOM nesting order: an earlier
+    // mark wraps a later one. With `code` above the colour marks it rendered as
+    // `<code><span background-color>`, which put the row's colour *on top of*
+    // the code chip — the chip was already being painted over before any of
+    // this — and left `<code>` unable to see `--local-bg`, because the element
+    // publishing it was its own child. Innermost is the only position where the
+    // chip both paints over the colour and inherits it.
+    //
+    // Order is DOM-only: the Yjs delta keys marks by name, so moving one
+    // changes nothing that is stored and needs no migration.
     code: {
       toDOM: () => ["code", 0],
       parseDOM: [{ tag: "code" }],
     },
-    color: valueMark((value) => `color:${value}`),
-    backgroundColor: valueMark((value) => `background-color:${value}`),
-    fontFamily: valueMark((value) => `font-family:${fontStack(value)}`),
   },
 })
 

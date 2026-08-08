@@ -159,6 +159,20 @@ body {
   min-height: 100vh;
 }
 
+/* What a title run is actually sitting on.
+   `background-color` does not inherit and CSS has no `currentBackgroundColor`,
+   so the effective pair is republished as custom properties, which do inherit.
+   Every layer that paints a colour — the row's NodeStyle, a segment, a
+   ProseMirror colour mark — emits them (utils/palette.ts localColorVars), so
+   the innermost value wins exactly as the painted colour does. These defaults
+   are what make the untinted case correct without anyone emitting anything. */
+:root {
+  --local-bg: var(--bg-primary);
+  --local-fg: var(--text-primary);
+  /* 0%: a link keeps the theme's link colour where nothing has been tinted. */
+  --local-mix: 0%;
+}
+
 /* Links detected inside outline titles.
    A global class, not a CSS module: the two branches that draw one — the static
    segments in OutlineRow and a ProseMirror decoration in TitleEditor — share no
@@ -166,7 +180,12 @@ body {
    change the line box: OutlineView's virtualizer pins every row at 32px and
    never measures. See utils/links.ts. */
 .title-link {
-  color: var(--syntax-link);
+  /* A fixed blue is unreadable on half the palette — #1d4ed8 on the Royals or
+     Invert preset keeps 15% of the contrast the text beside it has. Pulling the
+     link toward the local text colour fixes that, and `--local-mix: 0%` means
+     it only happens where a colour was actually chosen: an ordinary row still
+     gets the theme's link colour exactly. */
+  color: color-mix(in oklab, var(--local-fg) var(--local-mix), var(--syntax-link));
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;

@@ -87,7 +87,8 @@
 .titleEditor.titleEditor code {
   font-family: "Fira Code", Menlo, Monaco, "Courier New", Courier, monospace;
   font-size: 0.9em;
-  background: var(--bg-hover);
+  /* Same derived shade as the outline row — see OutlineRow.module.css. */
+  background: color-mix(in oklab, var(--local-bg) 85%, var(--local-fg));
   border-radius: 3px;
   padding: 0 3px;
 }
@@ -141,6 +142,13 @@
 .noSync.noSync span[style] {
   color: inherit !important;
   background-color: inherit !important;
+  /* The mark also publishes what it painted, for nested links and code chips
+     (utils/palette.ts). Dropping the paint without dropping the claim would
+     leave them deriving from a colour that is no longer on screen.
+     `!important` because the mark writes these inline. */
+  --local-fg: inherit !important;
+  --local-bg: inherit !important;
+  --local-mix: inherit !important;
   font-family: inherit !important;
   font-weight: inherit !important;
   font-style: inherit !important;

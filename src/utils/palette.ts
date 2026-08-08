@@ -2,6 +2,50 @@
 // Values are CSS custom property references defined in styles.css —
 // change a color there and it propagates everywhere automatically.
 
+import type { CSSProperties } from "react"
+
+/**
+ * How much of the local text colour is mixed into a link inside a tinted run.
+ *
+ * 0% (the `:root` default, see styles.css) leaves links at the theme's own link
+ * colour, which is what an untinted row wants — nothing is wrong there. This is
+ * only switched on where a colour has actually been chosen, because a fixed
+ * blue is what breaks on a purple, black or dark-green background.
+ *
+ * 65% is measured, not picked: across every (text, background) pair the palette
+ * and the presets can produce, it is the smallest share that keeps a link at
+ * more than half the contrast of the text around it. The fixed blue keeps as
+ * little as 14%.
+ */
+export const LOCAL_TINT_MIX = "65%"
+
+/**
+ * The inheriting custom properties that tell a nested link or code chip what it
+ * is actually sitting on.
+ *
+ * CSS cannot read an inherited `background-color` — the property does not
+ * inherit and there is no `currentBackgroundColor` — so the effective pair has
+ * to be published as custom properties, which do. Every layer that paints a
+ * colour emits these, and because they inherit, the innermost one wins exactly
+ * as the painted colours do.
+ *
+ * A key is omitted rather than defaulted when its colour is absent: inheritance
+ * then supplies the enclosing value, which is the correct one. Writing
+ * `var(--bg-primary)` here instead would make a segment that sets only a text
+ * colour claim the page background and forget the row's.
+ */
+export function localColorVars(
+  color?: string,
+  backgroundColor?: string,
+): CSSProperties {
+  if (!color && !backgroundColor) return {}
+  return {
+    ...(color ? { "--local-fg": color } : {}),
+    ...(backgroundColor ? { "--local-bg": backgroundColor } : {}),
+    "--local-mix": LOCAL_TINT_MIX,
+  } as CSSProperties
+}
+
 // Extracts a human-readable name from a CSS-variable token. Used for
 // accessible labels on color swatches that have no visible text.
 //   "var(--color-blue)" → "Blue"

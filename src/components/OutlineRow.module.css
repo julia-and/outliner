@@ -186,7 +186,14 @@
   font-family: "Fira Code", Menlo, Monaco, "Courier New", Courier, monospace;
   font-size: 0.9em;
   line-height: 1;
-  background: var(--bg-hover);
+  /* A shade of whatever this run is actually on, not a fixed grey:
+     `var(--bg-hover)` is a page-chrome colour and sat as a light grey slab in
+     the middle of a Console or Rusty row. Shifting the LOCAL background 15%
+     toward the LOCAL text colour is distinct on every pair the palette can
+     produce (measured 1.07:1 at worst, on Invert's pure black) and always
+     shifts the readable way, because the text colour is what says which way
+     that is. See :root --local-* in styles.css. */
+  background: color-mix(in oklab, var(--local-bg) 85%, var(--local-fg));
   border-radius: 3px;
   padding: 0 3px;
 }
@@ -257,7 +264,8 @@
   font-family: "Fira Code", Menlo, Monaco, "Courier New", Courier, monospace;
   font-size: 0.9em;
   line-height: 1;
-  background: var(--bg-hover);
+  /* Same derived shade as the editing branch above. */
+  background: color-mix(in oklab, var(--local-bg) 85%, var(--local-fg));
   border-radius: 3px;
   padding: 0 3px;
 }

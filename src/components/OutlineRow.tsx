@@ -7,6 +7,7 @@ import { OutletNode, Segment, TitleMark } from "../types"
 import { toSegments } from "../titleMarks"
 import { indentNode, outdentNode } from "../nodeOps"
 import { fontStack } from "../utils/fonts"
+import { localColorVars } from "../utils/palette"
 import {
   activateTitleLink,
   findLinks,
@@ -130,7 +131,11 @@ function renderSegment(
   // `false` on a mark is an explicit override of the row-level NodeStyle,
   // which reaches the segment by inheritance, so it needs a real declaration
   // rather than the absence of one.
-  const style: React.CSSProperties = {}
+  const style: React.CSSProperties = {
+    // Republished for any link or code chip inside this segment — see
+    // localColorVars. Emitted before the paint below so neither can shadow it.
+    ...localColorVars(a?.color, a?.backgroundColor),
+  }
   if (a?.color) style.color = a.color
   if (a?.backgroundColor) style.backgroundColor = a.backgroundColor
   if (a?.fontFamily) style.fontFamily = fontStack(a.fontFamily)
@@ -256,6 +261,7 @@ export const OutlineRow = ({
     fontStyle: s.italic ? "italic" : undefined,
     color: s.color,
     backgroundColor: s.backgroundColor,
+    ...localColorVars(s.color, s.backgroundColor),
   }
 
   return (
