@@ -159,6 +159,19 @@ body {
   min-height: 100vh;
 }
 
+/* Links detected inside outline titles.
+   A global class, not a CSS module: the two branches that draw one — the static
+   segments in OutlineRow and a ProseMirror decoration in TitleEditor — share no
+   stylesheet, and a decoration takes a plain class string. Nothing here may
+   change the line box: OutlineView's virtualizer pins every row at 32px and
+   never measures. See utils/links.ts. */
+.title-link {
+  color: var(--syntax-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 /* Milkdown dark overrides — only values the app tokens can't cover */
 [data-theme="dark"] .milkdown {
   --crepe-color-inverse: var(--text-primary);

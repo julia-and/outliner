@@ -65,6 +65,12 @@ import {
 import { touchNode } from "../nodeOps"
 import { getBindings, IS_MAC, matchesBinding } from "../utils/shortcuts"
 import { currentDateString, currentTimeString } from "../utils/dateTime"
+import {
+  activateTitleLink,
+  findLinks,
+  LINK_ATTR,
+  LINK_CLASS,
+} from "../utils/links"
 import { TitleSelectionToolbar } from "./SelectionToolbar"
 
 // --- Commands ---------------------------------------------------------------
@@ -135,6 +141,41 @@ function clearMarksOnEmptyPlugin(): Plugin {
       if (oldState.doc.textContent.length === 0) return null
       if (!newState.storedMarks?.length) return null
       return newState.tr.setStoredMarks([])
+    },
+  })
+}
+
+/**
+ * Draws the link-looking runs of the title as anchors, and stores nothing.
+ *
+ * A decoration rather than a mark on purpose: a mark would have to be a schema
+ * mark (titleSchema.ts states why the names are load-bearing), would land in the
+ * Yjs delta, and would then have to be kept in step with the text every time the
+ * user edits inside it. Recomputing on every state is ~one regex pass over one
+ * short line, and it cannot go stale.
+ */
+function titleLinkPlugin(): Plugin {
+  return new Plugin({
+    props: {
+      decorations(state) {
+        const links = findLinks(state.doc.textContent)
+        if (links.length === 0) return null
+        // The single-block, inline-text-only schema is what makes this exact:
+        // string index i is document position i + 1, with no node boundaries in
+        // between to account for.
+        return DecorationSet.create(
+          state.doc,
+          links.map((link) =>
+            Decoration.inline(link.from + 1, link.to + 1, {
+              nodeName: "a",
+              href: link.href,
+              title: link.href,
+              class: LINK_CLASS,
+              [LINK_ATTR]: "",
+            }),
+          ),
+        )
+      },
     },
   })
 }
@@ -543,6 +584,7 @@ export const TitleEditor = ({
       backtickCodeRule(),
       pasteFlattenPlugin(),
       clearMarksOnEmptyPlugin(),
+      titleLinkPlugin(),
     ]
     if (undoManager) plugins.push(titleUndoPlugin(undoManager))
     if (placeholder) plugins.push(placeholderPlugin(placeholder))
@@ -641,6 +683,11 @@ export const TitleEditor = ({
       <div
         ref={hostRef}
         style={style}
+        // React rather than a ProseMirror `handleDOMEvents` prop: this has to
+        // fire in nav mode too, where the view is not editable and ProseMirror
+        // runs none of its own input handling — and a non-editable <a> is
+        // exactly the case where a bare click WOULD navigate the SPA away.
+        onClick={activateTitleLink}
         onMouseDown={(e) => {
           if (editableRef.current || e.button !== 0) return
           pendingClickRef.current = { left: e.clientX, top: e.clientY }

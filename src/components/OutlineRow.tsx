@@ -7,6 +7,12 @@ import { OutletNode, Segment, TitleMark } from "../types"
 import { toSegments } from "../titleMarks"
 import { indentNode, outdentNode } from "../nodeOps"
 import { fontStack } from "../utils/fonts"
+import {
+  activateTitleLink,
+  findLinks,
+  LINK_ATTR,
+  LINK_CLASS,
+} from "../utils/links"
 import { NodeIcon } from "./NodeIcon"
 import type { TitleToggleKey } from "../titleCommands"
 import { getTitleView } from "../titleViewRegistry"
@@ -57,7 +63,15 @@ export const TitleSegments = ({
   const segments = useMemo(() => toSegments(title, marks), [title, marks])
 
   return (
-    <span {...rest} className={classNames(styles.segments, className)}>
+    <span
+      {...rest}
+      className={classNames(styles.segments, className)}
+      // One handler for every link in this title. It sits here rather than on
+      // each <a> so the editor branch can use the identical function on its
+      // host element, and because stopping a Cmd+click here is what keeps it
+      // from also reaching the row's own onClick.
+      onClick={activateTitleLink}
+    >
       {segments.length === 0
         ? // An empty inline formatting context collapses to a zero-height
           // line box, which would make an untitled row shorter than the
@@ -68,6 +82,42 @@ export const TitleSegments = ({
           )}
     </span>
   )
+}
+
+/**
+ * Wraps the link-looking runs of one segment's text in anchors.
+ *
+ * ponytail: per segment, not per title. `toSegments` splits at every mark
+ * boundary, so a URL whose first half is bold is two segments and linkifies as
+ * neither. Detecting over the whole title and intersecting the ranges back onto
+ * the segments is the fix, and it is worth writing the first time someone
+ * actually formats half of a URL.
+ */
+function linkify(text: string): React.ReactNode {
+  const links = findLinks(text)
+  if (links.length === 0) return text
+
+  const out: React.ReactNode[] = []
+  let at = 0
+  for (const [index, link] of links.entries()) {
+    if (link.from > at) out.push(text.slice(at, link.from))
+    out.push(
+      <a
+        key={index}
+        href={link.href}
+        title={link.href}
+        className={LINK_CLASS}
+        target="_blank"
+        rel="noopener noreferrer"
+        {...{ [LINK_ATTR]: "" }}
+      >
+        {link.text}
+      </a>,
+    )
+    at = link.to
+  }
+  if (at < text.length) out.push(text.slice(at))
+  return out
 }
 
 function renderSegment(
@@ -87,7 +137,7 @@ function renderSegment(
   if (a?.bold === false) style.fontWeight = 400
   if (a?.italic === false) style.fontStyle = "normal"
 
-  let content: React.ReactNode = segment.insert
+  let content: React.ReactNode = linkify(segment.insert)
   if (a?.code) content = <code className={styles.segmentCode}>{content}</code>
   if (a?.strikethrough ?? rowStrikethrough) content = <s>{content}</s>
   if (a?.italic) content = <em>{content}</em>
