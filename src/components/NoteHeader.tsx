@@ -8,6 +8,7 @@ import { NodeIcon } from "./NodeIcon"
 import { IconPickerPanel } from "./IconPickerPanel"
 import { Popover } from "./Popover"
 import { TitleSegments } from "./OutlineRow"
+import { localColorVars } from "../utils/palette"
 import type { TitleToggleKey } from "../titleCommands"
 import { TitleEditor, TitleKeyHandlers } from "./TitleEditor"
 import styles from "./NoteHeader.module.css"
@@ -41,6 +42,7 @@ export const NoteHeader = ({
     ? {
         color: s.color,
         backgroundColor: s.backgroundColor,
+        ...localColorVars(s.color, s.backgroundColor),
       }
     : undefined
 
