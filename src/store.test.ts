@@ -36,6 +36,7 @@ import {
   outdentNode,
   updateStyle,
   toggleCollapse,
+  revealNode,
   moveNodeBefore,
   moveNodeAfter,
   moveNodeAsLastChild,
@@ -492,6 +493,40 @@ describe("toggleCollapse", () => {
 // ---------------------------------------------------------------------------
 // moveNodeBefore / moveNodeAfter / moveNodeAsLastChild
 // ---------------------------------------------------------------------------
+
+describe("revealNode", () => {
+  it("expands every collapsed ancestor", () => {
+    const doc = makeDoc([
+      { id: "a", parentId: null, collapsed: true },
+      { id: "b", parentId: "a", collapsed: true },
+      { id: "c", parentId: "b" },
+    ])
+    revealNode(doc, "c")
+    expect(getNode(doc, "a")!.collapsed).toBe(false)
+    expect(getNode(doc, "b")!.collapsed).toBe(false)
+  })
+
+  it("leaves the node itself collapsed", () => {
+    const doc = makeDoc([
+      { id: "a", parentId: null, collapsed: true },
+      { id: "b", parentId: "a", collapsed: true },
+    ])
+    revealNode(doc, "b")
+    expect(getNode(doc, "a")!.collapsed).toBe(false)
+    expect(getNode(doc, "b")!.collapsed).toBe(true)
+  })
+
+  // Same hazard deleteNode guards: parentId is plain LWW, so a merge really can
+  // produce a parent cycle and an unguarded walk would never terminate.
+  it("terminates on a parent cycle", () => {
+    const doc = makeDoc([
+      { id: "a", parentId: "b", collapsed: true },
+      { id: "b", parentId: "a", collapsed: true },
+    ])
+    revealNode(doc, "a")
+    expect(getNode(doc, "b")!.collapsed).toBe(false)
+  })
+})
 
 describe("moveNodeBefore", () => {
   it("places node before target using fractional order", () => {

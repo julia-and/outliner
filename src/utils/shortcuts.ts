@@ -110,6 +110,10 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
   { id: "format.italic",        label: msg`Italic`,        group: "Formatting", defaultBinding: { key: "i", cmd: true } },
   { id: "format.strikethrough", label: msg`Strikethrough`, group: "Formatting", defaultBinding: { key: "s", cmd: true, shift: true } },
   { id: "format.code",          label: msg`Code`,          group: "Formatting", defaultBinding: { key: "e", cmd: true } },
+  // Nav mode only: it opens the same panel a right-click does, on the active
+  // row, so everything the panel reaches — colours, background, font, presets,
+  // clear — becomes keyboard-reachable without a chord per swatch.
+  { id: "format.panel",         label: msg`Format menu`,   group: "Formatting", defaultBinding: { key: "f" } },
 ]
 
 // Which modes a shortcut is dispatched in (for conflict detection). The
@@ -128,6 +132,7 @@ const NAV_IDS = new Set([
   "node.add-sibling", "node.add-child", "node.add-root",
   "node.edit", "node.delete",
   "node.copy", "node.cut", "node.paste",
+  "format.panel",
   ...UNDO_IDS,
   ...FORMAT_IDS,
 ])

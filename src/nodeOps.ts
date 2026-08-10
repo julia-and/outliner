@@ -264,6 +264,28 @@ export function toggleCollapse(doc: Y.Doc, id: string): void {
   if (node) nodesMap.set(id, { ...node, collapsed: !node.collapsed })
 }
 
+/**
+ * Expand every collapsed ancestor of `id` so its row becomes visible.
+ *
+ * One transaction, so revealing a node is one thing to undo rather than one
+ * per level. `seen` is the same cycle guard deleteNode carries: parentId is a
+ * plain LWW field, so a merge really can produce A.parent = B and B.parent = A.
+ */
+export function revealNode(doc: Y.Doc, id: string): void {
+  const nodesMap = getNodesMap(doc)
+  doc.transact(() => {
+    const seen = new Set<string>([id])
+    let currentId = nodesMap.get(id)?.parentId ?? null
+    while (currentId && !seen.has(currentId)) {
+      seen.add(currentId)
+      const node = nodesMap.get(currentId)
+      if (!node) break
+      if (node.collapsed) nodesMap.set(currentId, { ...node, collapsed: false })
+      currentId = node.parentId
+    }
+  })
+}
+
 export function moveNodeBefore(doc: Y.Doc, id: string, targetId: string): void {
   const nodesMap = getNodesMap(doc)
   const target = nodesMap.get(targetId)

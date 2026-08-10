@@ -46,6 +46,7 @@ import {
 import { subtreeToMarkdown, PMJson } from "../utils/markdownExport"
 import { createMarkdownSerializer } from "../editor/markdownSerializer"
 import type { FontFamilyKey } from "../utils/fonts"
+import { getBindings, matchesBinding } from "../utils/shortcuts"
 import styles from "./OutlineView.module.css"
 import { MarkAttributes, NodeRecord, NodeStyle, OutletNode } from "../types"
 import { Popover } from "./Popover"
@@ -218,6 +219,8 @@ export const OutlineView = ({
     x: number
     y: number
     nodeId: string | null
+    /** Opened by the keyboard: focus the panel, and hand focus back on close. */
+    viaKeyboard?: boolean
   }>({ open: false, x: 0, y: 0, nodeId: null })
   const [iconPicker, setIconPicker] = useState<{
     open: boolean
@@ -293,6 +296,27 @@ export const OutlineView = ({
     },
     [activeId, setActiveId],
   )
+
+  // Nothing scrolled the active row into view before: the virtualizer only
+  // renders what is on screen, so every jump that did not come from the mouse —
+  // keyboard nav past the viewport edge, a breadcrumb, a node-link chip, the
+  // command palette — could land on a row nobody could see. A filter that hides
+  // the target is the same dead end with a different cause, so clear it.
+  //
+  // Guarded on the id rather than the dep list: `displayNodes` is a fresh array
+  // every render, and re-running the scroll on every render would drag the user
+  // back to the active row every time they scrolled away from it.
+  const scrolledToRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!activeId || activeId === scrolledToRef.current) return
+    const idx = displayNodes.findIndex((n) => n.id === activeId)
+    if (idx < 0) {
+      if (filterText && nodes.some((n) => n.id === activeId)) changeFilter("")
+      return
+    }
+    scrolledToRef.current = activeId
+    rowVirtualizer.scrollToIndex(idx, { align: "auto" })
+  })
 
   // Focus management
   useEffect(() => {
@@ -448,6 +472,37 @@ export const OutlineView = ({
     setActiveId(id)
     setIconPicker((prev) => ({ ...prev, open: false }))
     setContextMenu({ open: true, x, y, nodeId: id })
+  }
+
+  // Keyboard twin of handleContextMenu. The active row is already the one the
+  // panel must act on, so there is no setActiveId here — but the row has to be
+  // *rendered* to be measured, and the virtualizer may have scrolled it out, so
+  // scroll first and measure on the next frame.
+  const openFormatPanelForActive = useCallback(() => {
+    if (!activeId) return
+    const idx = displayNodesRef.current.findIndex((n) => n.id === activeId)
+    if (idx < 0) return
+    virtualizerRef.current.scrollToIndex(idx, { align: "auto" })
+    requestAnimationFrame(() => {
+      const el = parentRef.current?.querySelector<HTMLElement>(
+        `[data-node-id="${CSS.escape(activeId)}"]`,
+      )
+      const rect = el?.getBoundingClientRect()
+      if (!rect) return
+      setIconPicker((prev) => ({ ...prev, open: false }))
+      setContextMenu({
+        open: true,
+        x: rect.left + 24,
+        y: rect.top + rect.height / 2,
+        nodeId: activeId,
+        viaKeyboard: true,
+      })
+    })
+  }, [activeId])
+
+  const isFormatPanelKey = (e: React.KeyboardEvent) => {
+    const binding = getBindings()["format.panel"]
+    return !!binding && matchesBinding(e, binding)
   }
 
   const handleBulletClick = (id: string, element: HTMLElement) => {
@@ -734,6 +789,16 @@ export const OutlineView = ({
             }
             return
           }
+          // Dispatched here rather than from outlineKeyboard's handler map: the
+          // panel's open state lives in this component, and threading a
+          // callback up through useOutline to reach it again is more wiring
+          // than the one binding is worth. It is still a registry entry, so it
+          // is listed in the shortcuts dialog and remappable like the rest.
+          if (mode === "nav" && isFormatPanelKey(e)) {
+            e.preventDefault()
+            openFormatPanelForActive()
+            return
+          }
           handleKeyDown(e)
         }}
         onPaste={handlePasteEvent}
@@ -754,6 +819,7 @@ export const OutlineView = ({
               return (
                 <div
                   key={node.id}
+                  data-node-id={node.id}
                   className={
                     node.id === dropIntoNodeId
                       ? `${styles.virtualRow} ${styles.dropInto}`
@@ -817,12 +883,19 @@ export const OutlineView = ({
 
       <Popover
         open={contextMenu.open}
-        onOpenChange={(open) => setContextMenu((prev) => ({ ...prev, open }))}
+        onOpenChange={(open) => {
+          setContextMenu((prev) => ({ ...prev, open }))
+          // Escape dismisses the popover through floating-ui's useDismiss, which
+          // does not restore focus. Only for a keyboard open: a mouse close
+          // would be stealing focus back from wherever the user just clicked.
+          if (!open && contextMenu.viaKeyboard) parentRef.current?.focus()
+        }}
         virtualRef={contextMenuVirtualRef}
         placement="right-start"
       >
         {contextMenuNode && (
           <FormatPanel
+            autoFocus={contextMenu.viaKeyboard}
             nodeStyle={contextMenuNode.style}
             hasChildren={contextMenuNode.hasChildren}
             selectionAttributes={selectionAttributes}

@@ -8,7 +8,10 @@ import { SplitLayout } from "./components/SplitLayout"
 import { OutlineView } from "./components/OutlineView"
 import { EditorView } from "./components/EditorView"
 import { OutlineSwitcher } from "./components/OutlineSwitcher"
-import { CommandPalette } from "./components/CommandPalette"
+import {
+  CommandPalette,
+  type OutlineSearchApi,
+} from "./components/CommandPalette"
 import { TemplateManager } from "./components/TemplateManager"
 import { ErrorBoundary } from "./components/ErrorBoundary"
 import {
@@ -18,6 +21,7 @@ import {
   createOutline,
   getAncestors,
   updateStyle,
+  revealNode,
   consumeIsJustCreated,
 } from "./store"
 import { WelcomeScreen } from "./components/WelcomeScreen"
@@ -29,6 +33,11 @@ export const App = ({ initPromise }: { initPromise: Promise<boolean> }) => {
     null,
   )
   const [updateAvailable, setUpdateAvailable] = useState(false)
+  // The palette is a sibling of the workspace, not a descendant, so it cannot
+  // reach the loaded outline through props or context. The workspace publishes
+  // what the palette needs here and nulls it on unmount, which is also what
+  // keeps a stale outline's nodes out of the palette while the next one loads.
+  const searchApiRef = useRef<OutlineSearchApi | null>(null)
 
   useEffect(() => {
     initPromise.then((isFirstRun) => {
@@ -93,8 +102,13 @@ export const App = ({ initPromise }: { initPromise: Promise<boolean> }) => {
       <OutlineLoader
         outlineId={activeOutlineId}
         onSelectOutline={handleSelectOutline}
+        searchApiRef={searchApiRef}
       />
-      <CommandPalette onSelectOutline={handleSelectOutline} />
+      <CommandPalette
+        onSelectOutline={handleSelectOutline}
+        activeOutlineId={activeOutlineId}
+        searchApiRef={searchApiRef}
+      />
       {updateAvailable && <UpdateBanner onUpdate={handleUpdate} />}
     </>
   )
@@ -146,9 +160,11 @@ const UpdateBanner = ({ onUpdate }: { onUpdate: () => void }) => (
 const OutlineLoader = ({
   outlineId,
   onSelectOutline,
+  searchApiRef,
 }: {
   outlineId: string | null
   onSelectOutline: (id: string) => void
+  searchApiRef: React.RefObject<OutlineSearchApi | null>
 }) => {
   const outline = useLiveQuery(
     () => (outlineId ? db.outlines.get(outlineId) : undefined),
@@ -201,6 +217,7 @@ const OutlineLoader = ({
       outlineId={outlineId!}
       outlineDoc={doc!}
       onSelectOutline={onSelectOutline}
+      searchApiRef={searchApiRef}
     />
   )
 }
@@ -209,10 +226,12 @@ const OutlineWorkspace = ({
   outlineId,
   outlineDoc,
   onSelectOutline,
+  searchApiRef,
 }: {
   outlineId: string
   outlineDoc: Y.Doc
   onSelectOutline: (id: string) => void
+  searchApiRef: React.RefObject<OutlineSearchApi | null>
 }) => {
   const isNewRef = useRef(consumeIsJustCreated(outlineId))
   const templatesData = useLiveQuery(
@@ -264,6 +283,25 @@ const OutlineWorkspace = ({
       outline.activeId ? getAncestors(outline.nodeMap, outline.activeId) : [],
     [outline.nodeMap, outline.activeId],
   )
+
+  // `nodeMap` is every node, not `nodes` (the flattened *visible* rows), so the
+  // palette finds matches inside collapsed subtrees — which is the whole point
+  // of searching from there rather than from the pane's filter box. Jumping
+  // expands the way in; the scroll happens in OutlineView, which owns the
+  // virtualizer.
+  const { nodeMap, setActiveId } = outline
+  useEffect(() => {
+    searchApiRef.current = {
+      nodeMap,
+      jumpTo: (id: string) => {
+        revealNode(outlineDoc, id)
+        setActiveId(id)
+      },
+    }
+    return () => {
+      searchApiRef.current = null
+    }
+  }, [searchApiRef, nodeMap, setActiveId, outlineDoc])
 
   return (
     <SplitLayout
