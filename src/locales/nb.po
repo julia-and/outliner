@@ -13,19 +13,19 @@ msgstr ""
 "Last-Translator: \n"
 "Language-Team: \n"
 
-#: src/components/EditorView.tsx:453
+#: src/components/EditorView.tsx:450
 msgid "{chars, plural, one {# character} other {# characters}}"
 msgstr "{chars, plural, one {# tegn} other {# tegn}}"
 
-#: src/components/EditorView.tsx:457
+#: src/components/EditorView.tsx:454
 msgid "{selChars, plural, one {# character selected} other {# characters selected}}"
 msgstr "{selChars, plural, one {# tegn valgt} other {# tegn valgt}}"
 
-#: src/components/EditorView.tsx:443
+#: src/components/EditorView.tsx:440
 msgid "{selWords, plural, one {# word selected} other {# words selected}}"
 msgstr "{selWords, plural, one {# ord valgt} other {# ord valgt}}"
 
-#: src/components/EditorView.tsx:439
+#: src/components/EditorView.tsx:436
 msgid "{words, plural, one {# word} other {# words}}"
 msgstr "{words, plural, one {# ord} other {# ord}}"
 
@@ -399,7 +399,7 @@ msgstr "Kursiv"
 msgid "Item title"
 msgstr "Tittel på punkt"
 
-#: src/components/SettingsMenu.tsx:86
+#: src/components/SettingsMenu.tsx:98
 msgid "Keyboard shortcuts"
 msgstr "Tastatursnarveier"
 
@@ -411,12 +411,12 @@ msgstr "Tastatursnarveier"
 #~ msgid "Keyboard Shortcuts (?)"
 #~ msgstr "Tastatursnarveier (?)"
 
-#: src/components/SettingsMenu.tsx:68
+#: src/components/SettingsMenu.tsx:80
 msgid "Language"
 msgstr "Språk"
 
-#: src/components/SettingsMenu.tsx:46
-#: src/components/SettingsMenu.tsx:47
+#: src/components/SettingsMenu.tsx:50
+#: src/components/SettingsMenu.tsx:51
 msgid "Layout"
 msgstr "Oppsett"
 
@@ -504,7 +504,7 @@ msgstr "Ingen"
 msgid "Note title"
 msgstr "Tittel på notat"
 
-#: src/components/SplitLayout.tsx:170
+#: src/components/SplitLayout.tsx:197
 msgid "Offline"
 msgstr "Frakoblet"
 
@@ -520,6 +520,10 @@ msgstr "Nummerert liste"
 #: src/utils/shortcuts.ts:78
 msgid "Outdent"
 msgstr "Rykk ut"
+
+#: src/components/SettingsMenu.tsx:71
+msgid "Outline only"
+msgstr "Kun disposisjon"
 
 #: src/components/WelcomeScreen.tsx:61
 msgid "Outlines"
@@ -614,7 +618,7 @@ msgstr "Lagre"
 msgid "Search this outline, switch outlines, or run a command…"
 msgstr "Søk i disposisjonen, bytt disposisjon eller kjør en kommando…"
 
-#: src/components/EditorView.tsx:391
+#: src/components/EditorView.tsx:388
 msgid "Select a note to edit..."
 msgstr "Velg et notat å redigere…"
 
@@ -626,8 +630,8 @@ msgstr "Merk tekst i tittelen først"
 msgid "Serif"
 msgstr "Serif"
 
-#: src/components/SettingsMenu.tsx:39
-#: src/components/SettingsMenu.tsx:39
+#: src/components/SettingsMenu.tsx:43
+#: src/components/SettingsMenu.tsx:43
 msgid "Settings"
 msgstr "Innstillinger"
 
@@ -639,24 +643,24 @@ msgstr "Vis tegnantall"
 msgid "Show word count"
 msgstr "Vis ordantall"
 
-#: src/components/SettingsMenu.tsx:51
+#: src/components/SettingsMenu.tsx:55
 msgid "Side by side"
 msgstr "Side ved side"
 
-#: src/components/SplitLayout.tsx:193
+#: src/components/SplitLayout.tsx:220
 msgid "Sign in"
 msgstr "Logg inn"
 
-#: src/components/SplitLayout.tsx:173
+#: src/components/SplitLayout.tsx:200
 #: src/components/WelcomeScreen.tsx:65
 msgid "Sign in to sync"
 msgstr "Logg inn for å synkronisere"
 
-#: src/components/SplitLayout.tsx:181
+#: src/components/SplitLayout.tsx:208
 msgid "Sign out and stop syncing?"
 msgstr "Logge ut og slutte å synkronisere?"
 
-#: src/components/SettingsMenu.tsx:59
+#: src/components/SettingsMenu.tsx:63
 msgid "Stacked"
 msgstr "Stablet"
 
@@ -682,11 +686,11 @@ msgstr "Struktur"
 msgid "Switch outline"
 msgstr "Bytt disposisjon"
 
-#: src/components/SplitLayout.tsx:111
+#: src/components/SplitLayout.tsx:124
 msgid "Switch to Dark Mode"
 msgstr "Bytt til mørk modus"
 
-#: src/components/SplitLayout.tsx:111
+#: src/components/SplitLayout.tsx:124
 msgid "Switch to Light Mode"
 msgstr "Bytt til lys modus"
 
@@ -694,11 +698,11 @@ msgstr "Bytt til lys modus"
 msgid "Sync title style"
 msgstr "Synkroniser tittelstil"
 
-#: src/components/SplitLayout.tsx:172
+#: src/components/SplitLayout.tsx:199
 msgid "Synced"
 msgstr "Synkronisert"
 
-#: src/components/SplitLayout.tsx:168
+#: src/components/SplitLayout.tsx:195
 msgid "Syncing…"
 msgstr "Synkroniserer…"
 

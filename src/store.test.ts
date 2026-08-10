@@ -265,6 +265,21 @@ describe("addChild", () => {
     const id = addChild(doc, "parent")
     expect(getNode(doc, id)!.order).toBe(6)
   })
+
+  // Template content must land in the Y.Doc, not in a module-level map: the
+  // note editor is what drains it, and it does not mount at all in
+  // outline-only mode — a map would lose the template on the next reload.
+  it("parks template content in the record so it survives without an editor", () => {
+    const doc = makeDoc([{ id: "parent" }])
+    const id = addChild(doc, "parent", "# Meeting notes")
+    expect(getNode(doc, id)!.data.pendingContent).toBe("# Meeting notes")
+  })
+
+  it("leaves data empty when no template is given", () => {
+    const doc = makeDoc([{ id: "parent" }])
+    const id = addChild(doc, "parent")
+    expect(getNode(doc, id)!.data).toEqual({})
+  })
 })
 
 // ---------------------------------------------------------------------------

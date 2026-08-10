@@ -16,19 +16,19 @@ msgstr ""
 "Language-Team: \n"
 "Plural-Forms: \n"
 
-#: src/components/EditorView.tsx:453
+#: src/components/EditorView.tsx:450
 msgid "{chars, plural, one {# character} other {# characters}}"
 msgstr ""
 
-#: src/components/EditorView.tsx:457
+#: src/components/EditorView.tsx:454
 msgid "{selChars, plural, one {# character selected} other {# characters selected}}"
 msgstr "{selChars, plural, one {# character selected} other {# characters selected}}"
 
-#: src/components/EditorView.tsx:443
+#: src/components/EditorView.tsx:440
 msgid "{selWords, plural, one {# word selected} other {# words selected}}"
 msgstr "{selWords, plural, one {# word selected} other {# words selected}}"
 
-#: src/components/EditorView.tsx:439
+#: src/components/EditorView.tsx:436
 msgid "{words, plural, one {# word} other {# words}}"
 msgstr ""
 
@@ -406,7 +406,7 @@ msgstr ""
 msgid "Item title"
 msgstr "Item title"
 
-#: src/components/SettingsMenu.tsx:86
+#: src/components/SettingsMenu.tsx:98
 msgid "Keyboard shortcuts"
 msgstr "Keyboard shortcuts"
 
@@ -418,12 +418,12 @@ msgstr ""
 #~ msgid "Keyboard Shortcuts (?)"
 #~ msgstr ""
 
-#: src/components/SettingsMenu.tsx:68
+#: src/components/SettingsMenu.tsx:80
 msgid "Language"
 msgstr "Language"
 
-#: src/components/SettingsMenu.tsx:46
-#: src/components/SettingsMenu.tsx:47
+#: src/components/SettingsMenu.tsx:50
+#: src/components/SettingsMenu.tsx:51
 msgid "Layout"
 msgstr "Layout"
 
@@ -511,7 +511,7 @@ msgstr ""
 msgid "Note title"
 msgstr "Note title"
 
-#: src/components/SplitLayout.tsx:170
+#: src/components/SplitLayout.tsx:197
 msgid "Offline"
 msgstr ""
 
@@ -527,6 +527,10 @@ msgstr ""
 #: src/utils/shortcuts.ts:78
 msgid "Outdent"
 msgstr ""
+
+#: src/components/SettingsMenu.tsx:71
+msgid "Outline only"
+msgstr "Outline only"
 
 #: src/components/WelcomeScreen.tsx:61
 msgid "Outlines"
@@ -621,7 +625,7 @@ msgstr ""
 msgid "Search this outline, switch outlines, or run a command…"
 msgstr "Search this outline, switch outlines, or run a command…"
 
-#: src/components/EditorView.tsx:391
+#: src/components/EditorView.tsx:388
 msgid "Select a note to edit..."
 msgstr ""
 
@@ -633,8 +637,8 @@ msgstr "Select text in the title first"
 msgid "Serif"
 msgstr "Serif"
 
-#: src/components/SettingsMenu.tsx:39
-#: src/components/SettingsMenu.tsx:39
+#: src/components/SettingsMenu.tsx:43
+#: src/components/SettingsMenu.tsx:43
 msgid "Settings"
 msgstr "Settings"
 
@@ -646,24 +650,24 @@ msgstr ""
 msgid "Show word count"
 msgstr ""
 
-#: src/components/SettingsMenu.tsx:51
+#: src/components/SettingsMenu.tsx:55
 msgid "Side by side"
 msgstr "Side by side"
 
-#: src/components/SplitLayout.tsx:193
+#: src/components/SplitLayout.tsx:220
 msgid "Sign in"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:173
+#: src/components/SplitLayout.tsx:200
 #: src/components/WelcomeScreen.tsx:65
 msgid "Sign in to sync"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:181
+#: src/components/SplitLayout.tsx:208
 msgid "Sign out and stop syncing?"
 msgstr ""
 
-#: src/components/SettingsMenu.tsx:59
+#: src/components/SettingsMenu.tsx:63
 msgid "Stacked"
 msgstr "Stacked"
 
@@ -689,11 +693,11 @@ msgstr ""
 msgid "Switch outline"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:111
+#: src/components/SplitLayout.tsx:124
 msgid "Switch to Dark Mode"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:111
+#: src/components/SplitLayout.tsx:124
 msgid "Switch to Light Mode"
 msgstr ""
 
@@ -701,11 +705,11 @@ msgstr ""
 msgid "Sync title style"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:172
+#: src/components/SplitLayout.tsx:199
 msgid "Synced"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:168
+#: src/components/SplitLayout.tsx:195
 msgid "Syncing…"
 msgstr ""
 
