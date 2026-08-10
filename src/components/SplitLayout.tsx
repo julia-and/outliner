@@ -14,6 +14,8 @@ import {
   setPanelLayout,
   getLayoutDirection,
   setLayoutDirection,
+  getOutlineOnly,
+  setOutlineOnly,
   getDarkMode,
   toggleDarkMode,
   db,
@@ -36,6 +38,7 @@ export const SplitLayout = ({ left, right, outlineSwitcher, templateManager }: S
   const [direction, setDirection] = useState<"horizontal" | "vertical">(
     getLayoutDirection,
   )
+  const [outlineOnly, setOutlineOnlyState] = useState(getOutlineOnly)
   const [darkMode, setDarkModeState] = useState(getDarkMode)
   const [syncPhase, setSyncPhase] = useState<SyncStatePhase>("initial")
   const [isLoggedIn, setIsLoggedIn] = useState(false)
@@ -89,9 +92,19 @@ export const SplitLayout = ({ left, right, outlineSwitcher, templateManager }: S
     return () => document.removeEventListener("keydown", handler)
   }, [])
 
+  // Picking a split direction also leaves outline-only: the three buttons are
+  // one 3-way control, and the direction stays stored so returning to a split
+  // restores the orientation (and, via getPanelLayout, the pane sizes).
   const handleSetDirection = useCallback((next: "horizontal" | "vertical") => {
     setDirection(next)
     setLayoutDirection(next)
+    setOutlineOnlyState(false)
+    setOutlineOnly(false)
+  }, [])
+
+  const handleSetOutlineOnly = useCallback(() => {
+    setOutlineOnlyState(true)
+    setOutlineOnly(true)
   }, [])
 
   return (
@@ -117,6 +130,8 @@ export const SplitLayout = ({ left, right, outlineSwitcher, templateManager }: S
         <SettingsMenu
           direction={direction}
           onSetDirection={handleSetDirection}
+          outlineOnly={outlineOnly}
+          onSetOutlineOnly={handleSetOutlineOnly}
           locale={locale}
           onLocaleChange={handleLocaleChange}
           onOpenShortcuts={() => setShowShortcuts(true)}
@@ -128,18 +143,30 @@ export const SplitLayout = ({ left, right, outlineSwitcher, templateManager }: S
         onClose={() => setShowShortcuts(false)}
       />
       <div className={styles.content}>
+        {/* Outline-only drops the separator and the note Panel, so `right`
+            never mounts — no Milkdown instance, no Y.Doc provider held open
+            for a pane nobody can see. The Group and the outline Panel stay
+            mounted either way: swapping the element type at this position
+            would remount the outline pane and throw away its filter text and
+            scroll position on every toggle. While the note pane is gone the
+            single-panel layout is not persisted, so returning to a split
+            still restores the sizes the user dragged. */}
         <Group
           orientation={direction}
           defaultLayout={getPanelLayout() ?? undefined}
-          onLayoutChanged={setPanelLayout}
+          onLayoutChanged={outlineOnly ? undefined : setPanelLayout}
         >
           <Panel id="left" defaultSize="40%" minSize="20%">
             <div className={styles.paneContainer}>{left}</div>
           </Panel>
-          <Separator className={styles.resizer} />
-          <Panel id="right" minSize="20%">
-            <div className={styles.paneContainer}>{right}</div>
-          </Panel>
+          {!outlineOnly && (
+            <>
+              <Separator className={styles.resizer} />
+              <Panel id="right" minSize="20%">
+                <div className={styles.paneContainer}>{right}</div>
+              </Panel>
+            </>
+          )}
         </Group>
       </div>
     </div>

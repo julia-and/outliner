@@ -15,6 +15,8 @@ export interface UiStateRow {
   id: string
   panelLayout?: { [id: string]: number }
   layoutDirection: "horizontal" | "vertical"
+  /** Hide the note pane and give the whole window to the outline. */
+  outlineOnly?: boolean
   darkMode: boolean
   activeOutlineId?: string
   activeNodeId?: string

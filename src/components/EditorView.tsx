@@ -19,7 +19,6 @@ import type { EditorView as ProseMirrorEditorView } from "@milkdown/prose/view"
 import {
   db,
   TemplateRow,
-  consumePendingNodeContent,
   clearPendingContent,
   touchNode,
 } from "../store"
@@ -255,9 +254,7 @@ const Editor = ({
   dataPendingContent?: string
 }) => {
   // Consume pending template content exactly once at mount for this nodeId.
-  const initialContentRef = useRef(
-    consumePendingNodeContent(nodeId) ?? dataPendingContent,
-  )
+  const initialContentRef = useRef(dataPendingContent)
 
   // Clear persisted pendingContent from the outline Y.Doc after consuming it.
   useEffect(() => {

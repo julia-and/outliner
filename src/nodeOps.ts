@@ -22,17 +22,6 @@ function getSortedSiblings(
     .sort(([, a], [, b]) => a.order - b.order)
 }
 
-// --- Pending template content ---
-// Template content for newly created nodes, consumed exactly once by the
-// Editor component when it mounts for that nodeId.
-const pendingNodeContent = new Map<string, string>()
-
-export function consumePendingNodeContent(nodeId: string): string | undefined {
-  const content = pendingNodeContent.get(nodeId)
-  pendingNodeContent.delete(nodeId)
-  return content
-}
-
 // --- Node mutations (synchronous) ---
 
 export function createNode(
@@ -50,12 +39,18 @@ export function createNode(
   const lastSibling = siblings.at(-1)
   const nodeOrder = order ?? (lastSibling ? lastSibling[1].order + 1 : 0)
   const now = Date.now()
+  // Template content rides in the record as `data.pendingContent` — the same
+  // shape the docx import writes — and the Editor consumes and clears it when
+  // it mounts for this node. It used to sit in a module-level Map, which was
+  // only safe while the note pane could never be absent: with the note pane
+  // hidden (outline-only mode) nothing drains the Map and a reload takes the
+  // template with it.
   const record: NodeYRecord = {
     parentId,
     order: nodeOrder,
     collapsed: false,
     style: {},
-    data: {},
+    data: templateContent ? { pendingContent: templateContent } : {},
     createdAt: now,
     modifiedAt: now,
   }
@@ -72,7 +67,6 @@ export function createNode(
   })
   // Ensure nodeContents entry exists for the editor (fire-and-forget)
   db.nodeContents.put({ nodeId: newId }).catch(console.error)
-  if (templateContent) pendingNodeContent.set(newId, templateContent)
   return newId
 }
 
