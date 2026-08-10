@@ -128,7 +128,7 @@ msgstr ""
 #~ msgid "Cancel edit"
 #~ msgstr ""
 
-#: src/components/NoteHeader.tsx:75
+#: src/components/NoteHeader.tsx:77
 msgid "Change icon"
 msgstr ""
 
@@ -136,8 +136,8 @@ msgstr ""
 msgid "Clear all"
 msgstr ""
 
-#: src/components/SelectionToolbar.tsx:346
 #: src/components/SelectionToolbar.tsx:347
+#: src/components/SelectionToolbar.tsx:348
 msgid "Clear formatting"
 msgstr "Clear formatting"
 
@@ -171,8 +171,8 @@ msgstr ""
 msgid "Collapse / parent"
 msgstr ""
 
-#: src/components/SelectionToolbar.tsx:318
 #: src/components/SelectionToolbar.tsx:319
+#: src/components/SelectionToolbar.tsx:320
 msgid "Colors"
 msgstr "Colors"
 
@@ -276,7 +276,7 @@ msgstr ""
 msgid "Font"
 msgstr "Font"
 
-#: src/components/SelectionToolbar.tsx:285
+#: src/components/SelectionToolbar.tsx:286
 msgid "Format selection"
 msgstr "Format selection"
 
@@ -389,11 +389,11 @@ msgstr ""
 msgid "Italic"
 msgstr ""
 
-#: src/components/OutlineRow.tsx:278
+#: src/components/OutlineRow.tsx:334
 msgid "Item title"
 msgstr "Item title"
 
-#: src/components/SettingsMenu.tsx:86
+#: src/components/SettingsMenu.tsx:98
 msgid "Keyboard shortcuts"
 msgstr "Keyboard shortcuts"
 
@@ -405,12 +405,12 @@ msgstr ""
 #~ msgid "Keyboard Shortcuts (?)"
 #~ msgstr ""
 
-#: src/components/SettingsMenu.tsx:68
+#: src/components/SettingsMenu.tsx:80
 msgid "Language"
 msgstr "Language"
 
-#: src/components/SettingsMenu.tsx:46
-#: src/components/SettingsMenu.tsx:47
+#: src/components/SettingsMenu.tsx:50
+#: src/components/SettingsMenu.tsx:51
 msgid "Layout"
 msgstr "Layout"
 
@@ -490,11 +490,11 @@ msgstr ""
 msgid "None"
 msgstr ""
 
-#: src/components/NoteHeader.tsx:118
+#: src/components/NoteHeader.tsx:120
 msgid "Note title"
 msgstr "Note title"
 
-#: src/components/SplitLayout.tsx:170
+#: src/components/SplitLayout.tsx:192
 msgid "Offline"
 msgstr ""
 
@@ -510,6 +510,10 @@ msgstr ""
 #: src/utils/shortcuts.ts:78
 msgid "Outdent"
 msgstr ""
+
+#: src/components/SettingsMenu.tsx:71
+msgid "Outline only"
+msgstr "Outline only"
 
 #: src/components/WelcomeScreen.tsx:61
 msgid "Outlines"
@@ -607,8 +611,8 @@ msgstr "Select text in the title first"
 msgid "Serif"
 msgstr "Serif"
 
-#: src/components/SettingsMenu.tsx:39
-#: src/components/SettingsMenu.tsx:39
+#: src/components/SettingsMenu.tsx:43
+#: src/components/SettingsMenu.tsx:43
 msgid "Settings"
 msgstr "Settings"
 
@@ -620,24 +624,24 @@ msgstr ""
 msgid "Show word count"
 msgstr ""
 
-#: src/components/SettingsMenu.tsx:51
+#: src/components/SettingsMenu.tsx:55
 msgid "Side by side"
 msgstr "Side by side"
 
-#: src/components/SplitLayout.tsx:193
+#: src/components/SplitLayout.tsx:215
 msgid "Sign in"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:173
+#: src/components/SplitLayout.tsx:195
 #: src/components/WelcomeScreen.tsx:65
 msgid "Sign in to sync"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:181
+#: src/components/SplitLayout.tsx:203
 msgid "Sign out and stop syncing?"
 msgstr ""
 
-#: src/components/SettingsMenu.tsx:59
+#: src/components/SettingsMenu.tsx:63
 msgid "Stacked"
 msgstr "Stacked"
 
@@ -663,11 +667,11 @@ msgstr ""
 msgid "Switch outline"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:111
+#: src/components/SplitLayout.tsx:124
 msgid "Switch to Dark Mode"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:111
+#: src/components/SplitLayout.tsx:124
 msgid "Switch to Light Mode"
 msgstr ""
 
@@ -675,11 +679,11 @@ msgstr ""
 msgid "Sync title style"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:172
+#: src/components/SplitLayout.tsx:194
 msgid "Synced"
 msgstr ""
 
-#: src/components/SplitLayout.tsx:168
+#: src/components/SplitLayout.tsx:190
 msgid "Syncing…"
 msgstr ""
 
@@ -746,8 +750,8 @@ msgstr ""
 #: src/components/Breadcrumbs.tsx:26
 #: src/components/CommandPalette.tsx:89
 #: src/components/NodeLinkSearch.tsx:31
-#: src/components/NoteHeader.tsx:119
-#: src/components/NoteHeader.tsx:143
+#: src/components/NoteHeader.tsx:121
+#: src/components/NoteHeader.tsx:145
 #: src/components/OutlineSwitcher.tsx:61
 #: src/components/OutlineSwitcher.tsx:154
 #: src/components/OutlineView.tsx:814

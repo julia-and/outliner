@@ -29,6 +29,11 @@ export function getLayoutDirection(): "horizontal" | "vertical" {
   return uiCache.layoutDirection
 }
 
+// Optional in the row (added after v1), so old uiState records read as false.
+export function getOutlineOnly(): boolean {
+  return uiCache.outlineOnly ?? false
+}
+
 export function getDarkMode(): boolean {
   return uiCache.darkMode
 }
@@ -48,6 +53,11 @@ export function setPanelLayout(layout: { [id: string]: number }) {
 
 export function setLayoutDirection(direction: "horizontal" | "vertical") {
   uiCache = { ...uiCache, layoutDirection: direction }
+  db.uiState.put(uiCache).catch(console.error)
+}
+
+export function setOutlineOnly(value: boolean) {
+  uiCache = { ...uiCache, outlineOnly: value }
   db.uiState.put(uiCache).catch(console.error)
 }
 
