@@ -36,15 +36,19 @@ msgstr ""
 msgid "← Back"
 msgstr ""
 
-#: src/components/CommandPalette.tsx:216
+#: src/components/CommandPalette.tsx:351
 msgid "↑↓ to navigate · ↵ to select · Esc to close"
 msgstr "↑↓ to navigate · ↵ to select · Esc to close"
+
+#: src/components/CommandPalette.tsx:353
+msgid "↵ to rename · Esc to go back"
+msgstr "↵ to rename · Esc to go back"
 
 #: src/components/WelcomeScreen.tsx:62
 msgid "A fast, local-first outliner"
 msgstr ""
 
-#: src/App.tsx:127
+#: src/App.tsx:141
 msgid "A new version is available."
 msgstr ""
 
@@ -52,7 +56,7 @@ msgstr ""
 #~ msgid "Actions"
 #~ msgstr "Actions"
 
-#: src/components/CommandPalette.tsx:196
+#: src/components/CommandPalette.tsx:65
 msgctxt "command palette section"
 msgid "Actions"
 msgstr "Actions"
@@ -78,12 +82,12 @@ msgstr ""
 msgid "Background color"
 msgstr "Background color"
 
-#: src/components/FormatPanel.tsx:186
+#: src/components/FormatPanel.tsx:198
 msgid "Background Color"
 msgstr ""
 
 #. placeholder {0}: colorLabel(color)
-#: src/components/FormatPanel.tsx:204
+#: src/components/FormatPanel.tsx:216
 #: src/components/SelectionToolbar.tsx:167
 msgid "Background color: {0}"
 msgstr ""
@@ -92,7 +96,7 @@ msgstr ""
 msgid "Blue"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:101
+#: src/components/FormatPanel.tsx:113
 #: src/components/SelectionToolbar.tsx:75
 #: src/utils/shortcuts.ts:109
 msgid "Bold"
@@ -128,16 +132,16 @@ msgstr ""
 #~ msgid "Cancel edit"
 #~ msgstr ""
 
-#: src/components/NoteHeader.tsx:75
+#: src/components/NoteHeader.tsx:77
 msgid "Change icon"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:148
+#: src/components/FormatPanel.tsx:160
 msgid "Clear all"
 msgstr ""
 
-#: src/components/SelectionToolbar.tsx:346
 #: src/components/SelectionToolbar.tsx:347
+#: src/components/SelectionToolbar.tsx:348
 msgid "Clear formatting"
 msgstr "Clear formatting"
 
@@ -149,7 +153,7 @@ msgstr ""
 #~ msgid "Click to apply to the selected text"
 #~ msgstr "Click to apply to the selected text"
 
-#: src/components/FormatPanel.tsx:83
+#: src/components/FormatPanel.tsx:95
 msgid "Click to apply to the selected text, or the whole title"
 msgstr "Click to apply to the selected text, or the whole title"
 
@@ -157,7 +161,7 @@ msgstr "Click to apply to the selected text, or the whole title"
 msgid "Click to remap"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:84
+#: src/components/FormatPanel.tsx:96
 msgid "Click to toggle (Shift+click to apply to children)"
 msgstr ""
 
@@ -171,12 +175,12 @@ msgstr ""
 msgid "Collapse / parent"
 msgstr ""
 
-#: src/components/SelectionToolbar.tsx:318
 #: src/components/SelectionToolbar.tsx:319
+#: src/components/SelectionToolbar.tsx:320
 msgid "Colors"
 msgstr "Colors"
 
-#: src/components/CommandPalette.tsx:167
+#: src/components/CommandPalette.tsx:286
 msgid "Command palette"
 msgstr "Command palette"
 
@@ -188,7 +192,7 @@ msgstr ""
 msgid "Conflicts with \"{label}\" — press a different key"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:300
+#: src/components/FormatPanel.tsx:312
 msgid "Copy as Markdown"
 msgstr "Copy as Markdown"
 
@@ -208,7 +212,7 @@ msgstr ""
 msgid "Default"
 msgstr "Default"
 
-#: src/components/FormatPanel.tsx:271
+#: src/components/FormatPanel.tsx:283
 msgid "Default child template"
 msgstr ""
 
@@ -264,7 +268,7 @@ msgstr ""
 msgid "Export to file"
 msgstr ""
 
-#: src/components/OutlineView.tsx:697
+#: src/components/OutlineView.tsx:752
 msgid "Filter..."
 msgstr ""
 
@@ -272,11 +276,15 @@ msgstr ""
 msgid "Focus editor"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:215
+#: src/components/FormatPanel.tsx:227
 msgid "Font"
 msgstr "Font"
 
-#: src/components/SelectionToolbar.tsx:285
+#: src/utils/shortcuts.ts:116
+msgid "Format menu"
+msgstr "Format menu"
+
+#: src/components/SelectionToolbar.tsx:286
 msgid "Format selection"
 msgstr "Format selection"
 
@@ -288,7 +296,7 @@ msgstr ""
 #~ msgid "Formatting applies to the selected text"
 #~ msgstr "Formatting applies to the selected text"
 
-#: src/components/FormatPanel.tsx:308
+#: src/components/FormatPanel.tsx:320
 msgid "Formatting applies to the selected text, or the whole title"
 msgstr "Formatting applies to the selected text, or the whole title"
 
@@ -334,7 +342,7 @@ msgstr ""
 msgid "Highlight"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:313
+#: src/components/FormatPanel.tsx:325
 msgid "Hold Shift to apply to children"
 msgstr ""
 
@@ -352,7 +360,7 @@ msgstr ""
 msgid "Import from file (.olz)"
 msgstr ""
 
-#: src/components/CommandPalette.tsx:96
+#: src/components/CommandPalette.tsx:180
 #: src/components/OutlineSwitcher.tsx:274
 msgid "Import from Word"
 msgstr ""
@@ -362,11 +370,16 @@ msgstr ""
 msgid "Importing…"
 msgstr ""
 
+#: src/components/CommandPalette.tsx:62
+msgctxt "command palette section"
+msgid "In this outline"
+msgstr "In this outline"
+
 #: src/utils/shortcuts.ts:71
 msgid "Indent"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:138
+#: src/components/FormatPanel.tsx:150
 #: src/components/SelectionToolbar.tsx:78
 msgid "Inline code"
 msgstr "Inline code"
@@ -383,13 +396,13 @@ msgstr ""
 msgid "Insert time"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:113
+#: src/components/FormatPanel.tsx:125
 #: src/components/SelectionToolbar.tsx:76
 #: src/utils/shortcuts.ts:110
 msgid "Italic"
 msgstr ""
 
-#: src/components/OutlineRow.tsx:278
+#: src/components/OutlineRow.tsx:334
 msgid "Item title"
 msgstr "Item title"
 
@@ -423,8 +436,8 @@ msgstr "Leave edit mode"
 msgid "List"
 msgstr ""
 
-#: src/App.tsx:79
-#: src/App.tsx:191
+#: src/App.tsx:88
+#: src/App.tsx:207
 msgid "Loading…"
 msgstr ""
 
@@ -465,12 +478,16 @@ msgstr ""
 msgid "Navigation"
 msgstr ""
 
-#: src/components/CommandPalette.tsx:85
+#: src/components/CommandPalette.tsx:301
+msgid "New name for this outline"
+msgstr "New name for this outline"
+
+#: src/components/CommandPalette.tsx:169
 #: src/components/OutlineSwitcher.tsx:270
 msgid "New outline"
 msgstr ""
 
-#: src/components/CommandPalette.tsx:85
+#: src/components/CommandPalette.tsx:169
 msgid "New outline \"{name}\""
 msgstr "New outline \"{name}\""
 
@@ -482,15 +499,15 @@ msgstr ""
 msgid "No matches"
 msgstr ""
 
-#: src/components/OutlineView.tsx:745
+#: src/components/OutlineView.tsx:810
 msgid "No results for \"{filterText}\""
 msgstr ""
 
-#: src/components/FormatPanel.tsx:280
+#: src/components/FormatPanel.tsx:292
 msgid "None"
 msgstr ""
 
-#: src/components/NoteHeader.tsx:118
+#: src/components/NoteHeader.tsx:120
 msgid "Note title"
 msgstr "Note title"
 
@@ -515,7 +532,7 @@ msgstr ""
 msgid "Outlines"
 msgstr ""
 
-#: src/components/CommandPalette.tsx:194
+#: src/components/CommandPalette.tsx:64
 msgctxt "command palette section"
 msgid "Outlines"
 msgstr "Outlines"
@@ -536,7 +553,7 @@ msgstr ""
 msgid "Placeholders"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:246
+#: src/components/FormatPanel.tsx:258
 #: src/components/SelectionToolbar.tsx:173
 msgid "Presets"
 msgstr ""
@@ -558,7 +575,7 @@ msgstr ""
 msgid "Redo"
 msgstr ""
 
-#: src/App.tsx:141
+#: src/App.tsx:155
 msgid "Refresh"
 msgstr ""
 
@@ -570,6 +587,11 @@ msgstr ""
 #: src/components/TemplateManager.tsx:303
 msgid "Rename"
 msgstr ""
+
+#. placeholder {0}: activeOutline.name
+#: src/components/CommandPalette.tsx:203
+msgid "Rename outline \"{0}\""
+msgstr "Rename outline \"{0}\""
 
 #: src/components/KeyboardShortcuts.tsx:211
 msgid "Reset to default"
@@ -592,14 +614,18 @@ msgid "Save"
 msgstr ""
 
 #: src/components/CommandPalette.tsx:175
-msgid "Search outlines or run a command…"
-msgstr "Search outlines or run a command…"
+#~ msgid "Search outlines or run a command…"
+#~ msgstr "Search outlines or run a command…"
+
+#: src/components/CommandPalette.tsx:300
+msgid "Search this outline, switch outlines, or run a command…"
+msgstr "Search this outline, switch outlines, or run a command…"
 
 #: src/components/EditorView.tsx:391
 msgid "Select a note to edit..."
 msgstr ""
 
-#: src/components/FormatPanel.tsx:85
+#: src/components/FormatPanel.tsx:97
 msgid "Select text in the title first"
 msgstr "Select text in the title first"
 
@@ -645,11 +671,11 @@ msgstr "Stacked"
 msgid "Start locally"
 msgstr ""
 
-#: src/components/OutlineView.tsx:662
+#: src/components/OutlineView.tsx:717
 msgid "Start outlining"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:125
+#: src/components/FormatPanel.tsx:137
 #: src/components/SelectionToolbar.tsx:77
 #: src/utils/shortcuts.ts:111
 msgid "Strikethrough"
@@ -708,17 +734,17 @@ msgstr ""
 msgid "Text color"
 msgstr "Text color"
 
-#: src/components/FormatPanel.tsx:157
+#: src/components/FormatPanel.tsx:169
 msgid "Text Color"
 msgstr ""
 
 #. placeholder {0}: colorLabel(color)
-#: src/components/FormatPanel.tsx:175
+#: src/components/FormatPanel.tsx:187
 #: src/components/SelectionToolbar.tsx:156
 msgid "Text color: {0}"
 msgstr ""
 
-#: src/components/FormatPanel.tsx:91
+#: src/components/FormatPanel.tsx:103
 msgid "Text Format"
 msgstr ""
 
@@ -726,7 +752,7 @@ msgstr ""
 msgid "The editor crashed — your data is safe."
 msgstr ""
 
-#: src/components/CommandPalette.tsx:106
+#: src/components/CommandPalette.tsx:190
 msgid "Toggle dark mode"
 msgstr "Toggle dark mode"
 
@@ -744,13 +770,15 @@ msgid "Undo"
 msgstr ""
 
 #: src/components/Breadcrumbs.tsx:26
-#: src/components/CommandPalette.tsx:89
+#: src/components/CommandPalette.tsx:139
+#: src/components/CommandPalette.tsx:142
+#: src/components/CommandPalette.tsx:173
 #: src/components/NodeLinkSearch.tsx:31
-#: src/components/NoteHeader.tsx:119
-#: src/components/NoteHeader.tsx:143
+#: src/components/NoteHeader.tsx:121
+#: src/components/NoteHeader.tsx:145
 #: src/components/OutlineSwitcher.tsx:61
 #: src/components/OutlineSwitcher.tsx:154
-#: src/components/OutlineView.tsx:814
+#: src/components/OutlineView.tsx:880
 msgid "Untitled"
 msgstr ""
 

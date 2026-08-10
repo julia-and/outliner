@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react"
+import { useEffect, useRef, type MouseEvent } from "react"
 import { t } from "@lingui/core/macro"
 import { Trans } from "@lingui/react/macro"
 import { useLingui } from "@lingui/react"
@@ -17,6 +17,8 @@ import styles from "./FormatPanel.module.css"
 export type ToggleKey = "bold" | "italic" | "strikethrough" | "code"
 
 interface FormatPanelProps {
+  /** Opened from the keyboard: move focus into the panel on mount. */
+  autoFocus?: boolean
   nodeStyle: NodeStyle
   hasChildren: boolean
   /**
@@ -57,6 +59,7 @@ interface FormatPanelProps {
 const keepFocus = (e: MouseEvent) => e.preventDefault()
 
 export const FormatPanel = ({
+  autoFocus,
   nodeStyle,
   hasChildren,
   selectionAttributes,
@@ -72,6 +75,15 @@ export const FormatPanel = ({
   onSetDefaultChildTemplate,
 }: FormatPanelProps) => {
   const { i18n } = useLingui()
+  // Opened from the keyboard the panel has to take focus, or Tab would walk the
+  // page behind it and Escape would never reach floating-ui's dismiss handler.
+  const panelRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!autoFocus) return
+    panelRef.current
+      ?.querySelector<HTMLElement>("button:not([disabled])")
+      ?.focus()
+  }, [autoFocus])
   const hasSelection = selectionAttributes !== undefined
   // What the buttons report: the selection's own attributes when a range is
   // live, the row style otherwise. NodeStyle carries no `code`/`fontFamily`,
@@ -85,7 +97,7 @@ export const FormatPanel = ({
   const rangeOnlyTitle = t`Select text in the title first`
 
   return (
-    <div className={styles.panel}>
+    <div className={styles.panel} ref={panelRef}>
       <div className={styles.section}>
         <div className={styles.sectionLabel}>
           <Trans>Text Format</Trans>
