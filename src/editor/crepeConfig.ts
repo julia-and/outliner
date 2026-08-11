@@ -1,7 +1,11 @@
 import { t } from "@lingui/core/macro"
 import { Crepe, CrepeFeature } from "@milkdown/crepe"
 import { editorViewCtx, parserCtx, commandsCtx } from "@milkdown/kit/core"
-import { clearTextInCurrentBlockCommand } from "@milkdown/kit/preset/commonmark"
+import {
+  clearTextInCurrentBlockCommand,
+  toggleEmphasisCommand,
+  toggleStrongCommand,
+} from "@milkdown/kit/preset/commonmark"
 import { collab } from "@milkdown/plugin-collab"
 import type { NodeType } from "@milkdown/prose/model"
 import { NodeSelection, Plugin } from "@milkdown/prose/state"
@@ -9,6 +13,7 @@ import { findWrapping } from "@milkdown/prose/transform"
 import type { EditorView as ProseMirrorEditorView } from "@milkdown/prose/view"
 import { $prose } from "@milkdown/utils"
 import { appCodeMirrorTheme } from "./codeMirrorTheme"
+import { formatBeforeInputProps } from "./formatInputGuard"
 import {
   createNodeLinkPlugins,
   TriggerInfo,
@@ -64,6 +69,61 @@ export function countWordsAndChars(markdown: string): {
   const words = stripped === "" ? 0 : stripped.split(/\s+/).length
   const chars = stripMarkdownSyntax(markdown).match(/\S/g)?.length ?? 0
   return { words, chars }
+}
+
+/**
+ * The `beforeinput` guard (formatInputGuard.ts) as a Milkdown plugin, so a
+ * Bold or Italic that arrives from the iOS selection callout, the macOS Format
+ * menu or a hardware chord runs the editor's own command instead of WebKit's
+ * DOM rewrite.
+ *
+ * A **factory**, not a shared module-level plugin, and that is not stylistic:
+ * `$prose` keeps the ProseMirror plugin it constructs in a single closure
+ * variable, which the next editor to load the same `$Prose` instance
+ * overwrites — so the first editor's teardown would filter `prosePluginsCtx`
+ * for a plugin object it no longer holds and leave a dead entry behind
+ * (@milkdown/utils/lib/index.js:191-203). Two Crepe instances can be alive at
+ * once here (the note body, and TemplateManager's modal editor), so one call
+ * per editor is the only safe shape. Every other `$prose` in this file is
+ * built inside `buildCrepeEditor` for the same reason.
+ *
+ * Exported because TemplateManager builds its Crepe inline rather than through
+ * `buildCrepeEditor`, and would otherwise be the one surface still carrying
+ * the bug.
+ *
+ * Routed through `commandsCtx` rather than prosemirror-commands' `toggleMark`
+ * so this path, Crepe's toolbar button and commonmark's Mod-b keymap all
+ * resolve to one command registration and cannot drift apart. Today the
+ * transaction would be byte-identical either way — `toggleStrongCommand` is
+ * `toggleMark(strongSchema.type(ctx))` and nothing more
+ * (@milkdown/preset-commonmark/src/mark/strong.ts:78-80); the `marker` attr
+ * comes from the input rules, which this path never runs. The indirection buys
+ * a single point of change, not present-day behaviour.
+ */
+export function createFormatInputGuardPlugin() {
+  return $prose((ctx) => {
+    return new Plugin({
+      props: {
+        handleDOMEvents: formatBeforeInputProps((key) => {
+          // The commonmark/GFM schema Crepe is built on has no underline mark,
+          // and remark has no node to serialize one to, so there is nothing to
+          // call. Swallowed by the guard and dropped here, which is strictly
+          // better than letting WebKit insert a <u> that the next DOM re-parse
+          // deletes again.
+          if (key === "underline") return
+          // Resolved at event time, not at plugin construction: $prose runs its
+          // factory once per editor at SchemaReady, and reading the manager
+          // lazily keeps this plugin indifferent to how early that is.
+          const commands = ctx.get(commandsCtx)
+          commands.call(
+            key === "bold"
+              ? toggleStrongCommand.key
+              : toggleEmphasisCommand.key,
+          )
+        }),
+      },
+    })
+  })
 }
 
 export interface CrepeBuildOptions {
@@ -362,6 +422,18 @@ export function buildCrepeEditor(opts: CrepeBuildOptions): Crepe {
     ...placeholderPlugins,
     dateTimePlugin,
     selectionCountPlugin,
+    // One instance per editor — see createFormatInputGuardPlugin above for why
+    // a shared one leaks.
+    //
+    // Three plugins claim `beforeinput` in this stack, and `someProp` stops at
+    // the first one returning truthy, so the survey matters: prosemirror-history
+    // (historyUndo/historyRedo only, history.ts:409-419, in via Crepe's
+    // `.use(history)`), prosemirror-gapcursor (insertCompositionText over a
+    // GapCursor), and this guard (formatBold/Italic/Underline). Ordering is
+    // safe because those three inputType sets are disjoint — not because the
+    // guard is alone. Re-check that when adding a fourth, or when a Milkdown
+    // upgrade widens one of the other two.
+    createFormatInputGuardPlugin(),
   ])
   crepe.editor.use(collab)
 

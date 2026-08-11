@@ -71,6 +71,7 @@ import {
   LINK_ATTR,
   LINK_CLASS,
 } from "../utils/links"
+import { formatBeforeInputProps } from "../editor/formatInputGuard"
 import { TitleSelectionToolbar } from "./SelectionToolbar"
 
 // --- Commands ---------------------------------------------------------------
@@ -447,6 +448,53 @@ function titleKeymapPlugin(
   })
 }
 
+/**
+ * The `beforeinput` guard, bound to this title's handlers.
+ *
+ * The keymap above only sees keystrokes that reach *this* element as a keydown.
+ * Bold and Italic also arrive from places it can never observe — the iOS
+ * selection callout, the macOS Format menu, and (in a WKWebView) hardware
+ * chords that WebCore handles in the web process — and each of those lands as a
+ * `beforeinput`. Left alone they rewrite the contenteditable directly; see
+ * editor/formatInputGuard.ts for the four ways that corrupts a title, one of
+ * which never even reaches the Y.XmlFragment.
+ *
+ * `rowStyleOn` is read out of the mutable ref at event time rather than closed
+ * over, for the same reason `titleKeymapPlugin` takes the ref: `handlers` is a
+ * fresh object on every render because the node snapshot is rebuilt on every
+ * keystroke, while this plugin is constructed once in the mount effect. A
+ * captured `rowStyleOn` would answer for whatever the row's NodeStyle was at
+ * mount, and `toggleTitleMark` needs the *current* answer to choose between
+ * removing `bold` and writing `notBold` (titleCommands.ts:146-171) — get it
+ * wrong and un-bolding a word inside a bold row writes nothing visible.
+ */
+function titleFormatInputPlugin(
+  handlersRef: React.RefObject<TitleKeyHandlers | null>,
+): Plugin {
+  return new Plugin({
+    props: {
+      handleDOMEvents: formatBeforeInputProps((key, view) => {
+        // Claimed and dropped, exactly like Cmd+U above: titleSchema has no
+        // underline mark, and adding one is not a one-liner — it needs a
+        // markdown round-trip story (remark has no underline node) plus a
+        // TITLE_MARK_NAMES migration for the Yjs delta sanitizer. Swallowing
+        // it is what makes the absence honest instead of a flash of <u> that
+        // the next re-parse deletes.
+        if (key === "underline") return
+        const handlers = handlersRef.current
+        if (!handlers) return
+        // No `undoManager.stopCapturing()` here, deliberately: this follows the
+        // keymap's granularity (Cmd+B coalesces with adjacent typing), not
+        // SelectionToolbar's, which forces its own undo step because a toolbar
+        // click is an isolated gesture (SelectionToolbar.tsx:258-263). A
+        // callout tap is arguably the second kind — revisit when Stage 2 moves
+        // this path to the bridge, and change both or neither.
+        runTitleCommand(view, toggleTitleMark(key, handlers.rowStyleOn(key)))
+      }),
+    },
+  })
+}
+
 // --- Component --------------------------------------------------------------
 
 export interface TitleEditorProps {
@@ -581,6 +629,12 @@ export const TitleEditor = ({
     const plugins: Plugin[] = [
       ySyncPlugin(fragment, { mapping }) as Plugin,
       titleKeymapPlugin(handlersRef, undoManager),
+      // Beside the keymap on purpose. Bold, Italic and Underline are claimed
+      // twice over — once here off `beforeinput`, once above off `keydown` —
+      // because those are two independent ways the same intent reaches this
+      // view, and neither one sees the other's sources. Read them together or
+      // they drift.
+      titleFormatInputPlugin(handlersRef),
       backtickCodeRule(),
       pasteFlattenPlugin(),
       clearMarksOnEmptyPlugin(),
