@@ -1,0 +1,624 @@
+# Native iOS edit-menu formatting for `ol` — build document
+
+All `file:line` references below were read in this session against the working tree (`main`, `ios/` untracked).
+
+---
+
+## 1. Recommendation
+
+Build this in two separable pieces, and **ship the first one whether or not you ever build the second**.
+
+**Piece A — the correctness fix (web only, ~40 lines, no bridge).** The reason WebKit's Bold/Italic/Underline corrupt ProseMirror is that prosemirror-view's own `beforeinput` handler catches exactly one thing — Chrome-Android `deleteContentBackward` (`node_modules/prosemirror-view/src/input.ts:861-880`) — and `handleDOMEvents` is consulted *first* (`input.ts:84-88`, `:101-105`). A `handleDOMEvents.beforeinput` entry that intercepts `formatBold` / `formatItalic` / `formatUnderline`, calls `preventDefault()`, and routes to the real command closes the hole in **both** editors, in desktop Safari too, with no Swift, no bridge, no UIKit risk. It is the same defence `TitleEditor` already applies to Cmd+U by hand (`src/components/TitleEditor.tsx:439-442`). After Piece A, WebKit's free Format group is *correct*, and everything native becomes cosmetic.
+
+**Piece B — the collision fix (the stated goal).** Piece A does not stop two web floating toolbars from drawing under the iOS callout. That is a real UX defect Piece A cannot touch. So: remove WebKit's Format group from a `WKWebView` **subclass** (a wrapper `UIView` provably does not work — §5), suppress the title pill on native, and serve four verbs from the callout. Intent-only, verbs-only: **no checkmarks, no colours, no highlight, no link, no `keepsMenuPresented`, no palette in v1.** Those are where every unverified UIKit assumption and every data-integrity risk lives, and dropping them removes the per-keystroke push channel, the mark-state payload, the `rowStyleOn` re-derivation over the wire, and the whole stale-cache race class.
+
+Honest cost: Piece A is ~40 TS lines and worth it unconditionally. Piece B is ~200 TS lines and ~140 Swift lines, doubling nothing, and gated behind a spike that can kill it in an afternoon. The full "parity" shape (38 controls, descriptor protocol, swatch rendering, per-transaction state push) is **not** recommended — it triples the cost for state the compact iPhone edit menu may not even render.
+
+---
+
+## 2. Architecture
+
+Two decisions everything follows from.
+
+**D1 — the intercept, not the menu, is what fixes correctness.** `beforeinput` interception is unconditional (browser and native, both editors, both Crepe instances). It means every subsequent native step is allowed to fail silently without producing a corrupt document. This is what makes the staged plan safe.
+
+**D2 — native sends a verb; the web app owns everything else.** One module-level slot (`src/formatIntent.ts`) holds a closure published by whichever ProseMirror view last took DOM focus. The closure captures the `EditorView`, the row's `rowStyleOn`, and the correct `UndoManager` — none of which ever crosses the bridge. `App` owns the single native command handler and holds no `EditorView` (`src/hooks/useNativeShell.ts:37-50`), so a module-level slot is the only way in; `titleViewRegistry` cannot serve (nodeId-keyed, only the active row may claim it, no undoManager, no rowStyleOn, and the note header is structurally barred — `src/titleViewRegistry.ts:11-14`, `src/components/OutlineRow.tsx:243-249`).
+
+Corollary of D2: because the menu carries verbs and never state, a stale native cache can only pick the wrong *item list*, never perform the wrong *write*.
+
+Two things the slot must distinguish, and this is where the earlier drafts got it wrong:
+
+- **Ownership is sticky.** Released only by the next claimant or by teardown, identity-checked exactly like `unregisterTitleView(view)` (`src/titleViewRegistry.ts:39-43`) — StrictMode (`src/main.tsx:32`) runs publish→retract→publish, and the virtualizer tears rows down after the successor registered.
+- **`active` is live.** Pushed false on blur and on nav-mode exit. Deriving `active` from "selection is non-empty" (as one draft did) means the callout offers Bold over a *static* row after Escape and formats the previous row's range. Escape does not blur and dispatches no transaction — `TitleEditor.tsx:652-679` changes mode through `view.setProps`, not a transaction — so the editable effect must emit explicitly.
+
+Blur discrimination: `document.hasFocus()`. A blur while the document still has focus means focus moved elsewhere *in the page* → deactivate. A blur while the document lost focus means native UI took over → stay active. Correct in both directions regardless of what the callout actually does to focus.
+
+---
+
+## 3. Bridge contract
+
+`window.ol.call` flattens as `Object.assign({ type }, payload || {})` (`ios/OlApp/WebShell.swift:38-41`) — **no payload key may be named `type`.** None below is.
+
+| Dir | Message | Payload | Fires | Volume |
+|---|---|---|---|---|
+| web→native | `setFormatMenu` | `{ surface: "title" \| "body" \| null, empty: bool, items: [{key, title}] }` | Whenever the serialized payload changes. Sources: owner claim (focus), owner release (teardown), `active` flip (blur / nav-mode / focus), empty↔range flip (from `dispatchTransaction`), locale change. | A handful per row entry. **Zero while typing inside a range** — `empty` and `items` do not move. |
+| native→web | `format` | `{ key: "bold" \| "italic" \| "strikethrough" \| "code" \| "clear" }` | A `UIAction` tap. Fire-and-forget (`WebShell.swift:44-55`). | Per tap. |
+
+Notes:
+
+- **No `setSelection`, no marks payload, no `on`/checkmark field, no `seq`.** `on` is deferred to Stage 4 (§7) because `UIAction.state` is captured at build time and its rendering in the compact touch menu is unverified. A `seq` monotonic guard is actively wrong here: `NativeBridge` is a `@StateObject` constructed once (`ios/OlApp/RootView.swift:4-11`) and outlives every page reload, so a per-page counter would freeze the cache after the first dev-server reload. The handler has no `await` before its mutations (`ios/OlApp/NativeBridge.swift:27-58`), so messages cannot interleave — do not add one.
+- **Dedupe, never a timer.** `buildMenu(with:)` is synchronous and reads a warm cache; a trailing debounce can resolve after the menu was built and a leading throttle drops the final state. An exact-payload string compare in the single publisher is the whole guard.
+- **Do not reuse the pill's `dragging` gate** (`src/components/SelectionToolbar.tsx:373-395`). It suppresses until `pointerup`, and the iOS callout appears *on* pointerup.
+- **`notifyNative`, not `void callNative`.** Swift rejects unknown types (`NativeBridge.swift:56`) and nothing catches (`WebShell.swift:38-41`). Dev-server mode routinely runs a new bundle against an old binary (`ios/README.md:20-23`).
+
+---
+
+## 4. Web side
+
+### 4.1 Files
+
+**Created**
+
+| Path | Contents | ~LOC |
+|---|---|---|
+| `src/editor/formatInputGuard.ts` | Piece A. `formatBeforeInputProps(run)` → a `handleDOMEvents` prop object. Shared by both surfaces. | 45 |
+| `src/formatIntent.ts` | Piece B slot. `FormatKey`, `FormatOwner`, `setFormatPublisher`, `claimFormatOwner`, `releaseFormatOwner`, `refreshFormatMenu`, `runFormatIntent`. Imports nothing. | 75 |
+| `src/titleFormatOwner.ts` | `makeTitleFormatOwner(view, getRowStyleOn, undoManager)`. Not in `titleCommands.ts` — that file's header promises "no React, no Yjs, no DOM" (`src/titleCommands.ts:1-11`) and this needs `Y.UndoManager` and lingui. | 90 |
+| `src/formatIntent.test.ts`, `src/titleFormatOwner.test.ts` | §8. | — |
+
+**Modified**
+
+| Path | Change |
+|---|---|
+| `src/native.ts` | `+notifyNative` (fire-and-forget, catches). Identity-check the unregister at `:31-36`, which today clears the slot unconditionally. |
+| `src/hooks/useNativeShell.ts` | New effect installing the deduped publisher behind `isNative()`; `case "format":` in the existing switch at `:39-48`, calling a module function so deps stay `[onCreate, onSelect]`. |
+| `src/components/TitleEditor.tsx` | Add the beforeinput plugin to the `plugins` array at `:581-590`; build the owner in the mount effect; claim/deactivate from the existing `focus`/`blur` listeners at `:623-625`; `refreshFormatMenu(view)` after `bump()` at `:611`; `refreshFormatMenu(view)` at the end of the editable effect (`:652-679`); `releaseFormatOwner(mounted)` beside `unregisterTitleView(mounted)` at `:637`. |
+| `src/components/SelectionToolbar.tsx` | One clause at the single early return `:397`. |
+| `src/editor/crepeConfig.ts` | Export the shared beforeinput `$prose` plugin; add it plus `formatOwnerPlugin` to `crepe.editor.use([...])` at `:358-365`; Stage 3 guard in `buildToolbar` at `:224`. |
+| `src/components/TemplateManager.tsx` | Add the beforeinput plugin to `crepe.editor.use([...])` at `:124`. **Nothing else** — see §4.5. |
+| `ios/README.md` | File table, bridge table, "Deliberately skipped", plus a new "Tap checklist". |
+
+### 4.2 Piece A — `src/editor/formatInputGuard.ts`
+
+```ts
+// Stops WebKit's editing commands from rewriting the DOM behind ProseMirror.
+//
+// prosemirror-view's own beforeinput handler catches exactly one thing —
+// Chrome-Android deleteContentBackward (prosemirror-view/src/input.ts:861-880)
+// — so formatBold/formatItalic/formatUnderline fall through to WebKit's
+// editing command, mutate the DOM, and get re-parsed by DOMObserver. Bold and
+// italic survive that by luck (both schemas parse <b>/<i>); underline is a
+// silent no-op (no schema here has the mark); and un-bolding a word inside a
+// bold ROW is unreachable through the DOM path at all, because `notBold` has
+// an empty parseDOM (titleSchema.ts). The re-parse also skips the two-
+// transaction split y-prosemirror needs for a same-count mark swap
+// (titleCommands.ts:282-338), so the change can be invisible to Yjs.
+//
+// handleDOMEvents runs before ProseMirror's own handler and preventDefault
+// cancels the editing command (input.ts:84-88, :101-105). This is the same
+// defence TitleEditor already applies to Cmd+U by hand (TitleEditor.tsx:442),
+// generalised to the sources a keymap cannot see: the iOS callout, the macOS
+// Format menu, and hardware chords in the Crepe body.
+
+export type FormatInputKey = "bold" | "italic" | "underline"
+
+const INPUT_TYPES: Record<string, FormatInputKey> = {
+  formatBold: "bold",
+  formatItalic: "italic",
+  formatUnderline: "underline",
+}
+
+/**
+ * `run` returns true when it handled the key. Underline is expected to return
+ * false everywhere — there is no underline mark in either schema — and it is
+ * still swallowed, because letting WebKit inject a <u> that ProseMirror then
+ * re-parses away is a visible flash and a stray attribute in the fragment.
+ */
+export function formatBeforeInputProps(run: (key: FormatInputKey) => boolean) {
+  return {
+    beforeinput: (_view: unknown, event: Event) => {
+      const key = INPUT_TYPES[(event as InputEvent).inputType]
+      if (!key) return false
+      event.preventDefault()
+      run(key)
+      return true
+    },
+  }
+}
+```
+
+Title wiring — a `Plugin` with `props: { handleDOMEvents: formatBeforeInputProps(...) }`, added to `plugins` at `TitleEditor.tsx:581`, whose `run` is `runTitleCommand(view, toggleTitleMark(key, handlersRef.current.rowStyleOn(key)))` for bold/italic and `false` for underline. Body wiring — the same, as a `$prose` plugin calling `ctx.get(commandsCtx).call(toggleStrongCommand.key)` / `toggleEmphasisCommand.key`.
+
+### 4.3 Piece B — `src/formatIntent.ts`
+
+```ts
+// Where a format verb from the iOS edit menu finds the editor it belongs to.
+//
+// The callout is built by UIKit outside React and outside every ProseMirror
+// view. App owns the single bridge handler (native.ts:31-36) and holds no
+// EditorView, and there is no way to prop-drill into a virtualized row from
+// there. So the editors publish.
+//
+// NOT titleViewRegistry: nodeId-keyed, only the active row may claim it, it
+// carries neither undoManager nor rowStyleOn, and the note header is
+// structurally barred — a second claimant satisfies OutlineRow's
+// `!getTitleView(node.id)` destroy-check forever and strands the outline in
+// insert mode with no editor (titleViewRegistry.ts:11-14, OutlineRow.tsx:247).
+//
+// Two separate concepts, and conflating them is the bug this file exists to
+// avoid:
+//   - ownership is STICKY, released only by the next claimant or by teardown.
+//     Whether presenting a UIKit menu blurs the contenteditable is unverified,
+//     and a blur-driven release would clear the owner in the same gesture that
+//     is about to need it.
+//   - `active` is LIVE. It is what stops the callout offering Bold over a
+//     static row after Escape, or inside the template modal.
+
+export type FormatKey = "bold" | "italic" | "strikethrough" | "code" | "clear"
+
+export interface FormatMenuItem { key: FormatKey; title: string }
+
+export interface FormatOwner {
+  /** Identity for the checked release. The EditorView serves. */
+  token: object
+  surface: "title" | "body"
+  /** Alive, focused (or the whole document lost focus), and editable. */
+  active: () => boolean
+  /** Caret vs range — the only per-selection bit that crosses the bridge. */
+  empty: () => boolean
+  items: () => FormatMenuItem[]
+  run: (key: FormatKey) => void
+}
+
+let owner: FormatOwner | null = null
+let publish: ((body: Record<string, unknown>) => void) | null = null
+
+/** Installed by useNativeShell, only when isNative(). Null in a browser. */
+export function setFormatPublisher(
+  fn: ((body: Record<string, unknown>) => void) | null,
+): void {
+  publish = fn
+  emit()
+}
+
+export function claimFormatOwner(next: FormatOwner): void {
+  owner = next
+  emit()
+}
+
+/** Identity-checked, like unregisterTitleView (titleViewRegistry.ts:39-43). */
+export function releaseFormatOwner(token: object): void {
+  if (owner?.token !== token) return
+  owner = null
+  emit()
+}
+
+/** No-ops unless `token` still owns the slot — an unowned view's keystrokes
+ *  must not cost an items() call, let alone an IPC hop. */
+export function refreshFormatMenu(token: object): void {
+  if (owner?.token !== token) return
+  emit()
+}
+
+function emit(): void {
+  // The entire browser-side cost of this feature is this line.
+  if (!publish) return
+  const live = owner?.active() === true
+  publish(
+    live
+      ? { surface: owner!.surface, empty: owner!.empty(), items: owner!.items() }
+      : { surface: null, empty: true, items: [] },
+  )
+}
+
+/**
+ * Entry point for the native `format` command. Never throws: the tap can
+ * arrive after the virtualizer unmounted the row, and WebShell.send has no
+ * error channel to hand it back to (WebShell.swift:44-55).
+ *
+ * Validated against the OWNER's key list, not a global one: the title
+ * publishes five keys and the body three, so an unvalidated key would index
+ * undefined in the body's command table and throw into a swallowed Task.
+ */
+export function runFormatIntent(key: unknown): void {
+  if (!owner || typeof key !== "string") return
+  if (!owner.items().some((i) => i.key === key)) return
+  owner.run(key as FormatKey)
+  emit()
+}
+
+/** Test seam. */
+export function resetFormatIntent(): void { owner = null; publish = null }
+```
+
+### 4.4 `src/titleFormatOwner.ts` — the load-bearing adapter
+
+```ts
+/**
+ * Re-establish the range the menu was built over, but only when the live
+ * selection has plainly lost it.
+ *
+ * The web pill can hold the selection with preventDefault on mousedown
+ * (SelectionToolbar.tsx:60-68); a UIKit menu gives no such lever. But a bare
+ * blur dispatches no transaction and does not move EditorState.selection, so
+ * the range is probably intact. Restoring unconditionally would be worse than
+ * useless: it would overwrite a legitimately-changed selection.
+ *
+ * TextSelection.between, not .create: `create` does not validate, and the
+ * title's single-block schema has no valid text position at 0 or at
+ * content.size — wholeTitleState documents 1 and content.size - 1
+ * (titleCommands.ts:265-267). `between` snaps to the nearest valid textblock
+ * positions and is correct for the multi-block body too.
+ */
+function restoreIfCollapsed(view: EditorView, from: number, to: number): void {
+  if (view.state.selection.from !== view.state.selection.to) return
+  if (from === to) return
+  const doc = view.state.doc
+  const clamp = (n: number) => Math.min(Math.max(n, 0), doc.content.size)
+  view.dispatch(
+    view.state.tr.setSelection(
+      TextSelection.between(doc.resolve(clamp(from)), doc.resolve(clamp(to))),
+    ),
+  )
+}
+
+export function makeTitleFormatOwner(
+  view: EditorView,
+  // A getter, not a value: TitleEditor keeps handlers in a mutable ref
+  // (TitleEditor.tsx:544) because the object identity churns every render, and
+  // a captured stale copy would report the wrong row style.
+  getRowStyleOn: () => ((key: TitleToggleKey) => boolean) | undefined,
+  undoManager: Y.UndoManager | undefined,
+): FormatOwner {
+  let range: [number, number] = [0, 0]
+  const rowOn = (key: TitleToggleKey) => getRowStyleOn()?.(key) === true
+
+  return {
+    token: view,
+    surface: "title",
+
+    active: () => {
+      if (view.isDestroyed) return false
+      // Nav mode: a read-only title must not offer format verbs.
+      if (!view.editable) return false
+      // A blur while the DOCUMENT still has focus means focus moved elsewhere
+      // in the page. A blur while the document lost focus means native UI took
+      // over — which is exactly what presenting the callout may do.
+      return view.hasFocus() || !document.hasFocus()
+    },
+
+    empty: () => {
+      const { empty, from, to } = view.state.selection
+      range = [from, to]
+      return empty || view.state.doc.textBetween(from, to) === ""
+    },
+
+    items: () => {
+      const caret = view.state.selection.empty
+      const L = labels() // cached on i18n.locale
+      const keys: FormatKey[] = ["bold", "italic", "strikethrough"]
+      // code and clear are range-only, matching FormatPanel's disablement:
+      // clearTitleMarksInSelection returns false on a collapsed caret
+      // (titleCommands.ts:220), and `code` has no row-level form. Omitted
+      // rather than greyed — the compact edit menu is short and a dead item
+      // costs more than a missing one.
+      if (!caret) keys.push("code", "clear")
+      return keys.map((key) => ({ key, title: L[key] }))
+    },
+
+    run: (key) => {
+      if (view.isDestroyed) return
+      restoreIfCollapsed(view, range[0], range[1])
+      // Its own undo step, as the pill's actions are (SelectionToolbar.tsx:259).
+      // A no-op in the note header, which is passed no undoManager
+      // (EditorView.tsx:405-410) — same as its Cmd+B already. Stated decision,
+      // not an accident: threading one in is NOT inert, it would install a
+      // second titleUndoPlugin on the shared manager and make the header claim
+      // Cmd+Z, which it does not today.
+      undoManager?.stopCapturing()
+      runTitleCommand(
+        view,
+        key === "clear"
+          ? clearTitleMarksInSelection()
+          // rowStyleOn is load-bearing: turning bold OFF inside a bold row
+          // writes `notBold` rather than removing a mark that is not there
+          // (titleCommands.ts:146-171).
+          : toggleTitleMark(key as TitleToggleKey, rowOn(key as TitleToggleKey)),
+      )
+      // Deliberately NOT view.focus(). It runs selectionToDOM, which would
+      // write state.selection back over whatever the callout left, and it
+      // arrives outside a user gesture so it cannot re-present the keyboard
+      // anyway. Revisit only if the spike shows focus is actually lost.
+    },
+  }
+}
+```
+
+`TitleEditor` wiring, inside the mount effect (replacing `:623`):
+
+```ts
+    const formatOwner = makeTitleFormatOwner(
+      view, () => handlersRef.current?.rowStyleOn, undoManager)
+    const onFocusChange = (e: FocusEvent) => {
+      bump()
+      if (e.type === "focus") claimFormatOwner(formatOwner)
+      else refreshFormatMenu(view)  // publishes active:false via active()
+    }
+```
+plus `refreshFormatMenu(view)` after the unconditional `bump()` at `:611`, `refreshFormatMenu(localViewRef.current)` at the end of the editable effect (`:679` — nav-mode exit dispatches no transaction and fires no blur), and `releaseFormatOwner(mounted)` beside `:637`.
+
+Both title editors get this from one edit, header included.
+
+### 4.5 Suppression, and what is deliberately *not* suppressed
+
+- **Title pill** — one clause at `SelectionToolbar.tsx:397`: `if (!view || view.isDestroyed || suppressed || dragging || isNative()) return null`. After all hooks (`:373-395`), so no Rules-of-Hooks violation, and no prop threading through `TitleEditor` or its two call sites.
+- **Crepe body pill** — Stage 3 only, and **shrunk, not hidden**: `builder.getGroup("formatting").clear()` at the top of `buildToolbar` (`crepeConfig.ts:224`), guarded by `isNative()` and wrapped in try/catch (`getGroup` throws on a missing key — `group-builder.ts:58-61`). That drops bold/italic/strikethrough and keeps `code`, latex, link and the app's six highlight swatches + eraser, which have no native home. **Never** `features: { [CrepeFeature.Toolbar]: false }` and never a CSS hide of `.milkdown-toolbar`: both take link, latex and highlight with them, and the slash menu has no link item.
+- **`TemplateManager`'s second Crepe (`TemplateManager.tsx:52`) is untouched** except for the beforeinput plugin. It is built inline, not through `buildCrepeEditor`, so it registers no owner and `surface` stays null there — the callout stays plain and its own full pill keeps working. This is the correct outcome, but it only holds because Format-group removal is unconditional (§5) and Piece A is installed there.
+
+### 4.6 Browser builds
+
+Four independent gates, all verified against the real code:
+
+1. `window.ol` is absent, so `isNative()` is false (`native.ts:21`), `callNative` resolves `undefined` (`:24-25`), and `setNativeCommandHandler` returns early (`:34`).
+2. The publisher effect returns before `setFormatPublisher` when `!isNative()`, matching the established rule that `isNative()` gates the *subscription* (`useNativeShell.ts:24-27, 37-38`). `emit()` is `if (!publish) return` — it never calls `owner.items()`.
+3. `runFormatIntent` is reachable only from the `format` case of the handler, registered only when `isNative()`.
+4. The pill's `isNative()` clause and Stage 3's `getGroup(...).clear()` guard are both false.
+
+Total browser cost: one object allocation per focus change, one null check per transaction. The owner registration itself is deliberately **not** gated — one code path, and it is what lets jsdom exercise the real routing without faking a shell.
+
+Piece A runs everywhere by design. That is the point.
+
+---
+
+## 5. Native side
+
+### 5.1 Responder chain — the one thing the original proposal got wrong
+
+**The `buildMenu(with:)` override must live on a `WKWebView` subclass, not on a wrapper `UIView`.** UIKit's `UIMenuSystem.context` chain walk stops at the first responder whose `buildMenu` increases the builder's change count, and `-[WKWebView buildMenuWithBuilder:]` inserts its own items (Copy Link with Highlight, App Highlights, Remove Background). Measured on the iOS 26.5 simulator with a throwaway probe: a passive subclass let the chain reach `ProbeWebView → WrapperView → VC → AppDelegate`; the moment the subclass called `remove(menu:)`, the chain was the subclass alone. A wrapper would fire on some selections and silently not on others.
+
+**Corollary, and it goes in the file's doc comment:** once `OlWebView.buildMenu` mutates the builder, nothing above it in the chain is ever asked again. All future menu work in this app funnels through that override. Nothing above it overrides `buildMenu` today.
+
+Because the subclass replaces `WKWebView` at `WebShell.swift:26`, **`WebViewContainer` and `RootView` are unchanged** — no re-parenting, so `.ignoresSafeArea(edges: .bottom)` (`RootView.swift:17`) and keyboard/safe-area behaviour are untouched.
+
+### 5.2 Files
+
+| Path | Change | pbxproj? |
+|---|---|---|
+| `ios/OlApp/FormatMenu.swift` | **New. Foundation only.** `FormatMenu` struct + `decodeFormatMenu(_: [String: Any]) -> FormatMenu?`. Named on the README's `swiftc` line; must never import UIKit, or the shell's only automated check stops covering it. Same idiom as `BundledWebSchemeHandler.resolve` being left non-private (`BundledWebSchemeHandler.swift:53`). | No |
+| `ios/OlApp/OlWebView.swift` | **New.** `#if canImport(UIKit)` `WKWebView` subclass + `#else` factory. | No |
+| `ios/OlApp/WebShell.swift` | `:26` constructs the subclass via a factory (the file's single platform seam is at `:88`, so add a small `#if` factory beside it and note the second seam in the README); wire `onFormat → send("format", ["key": key])`. | No |
+| `ios/OlApp/NativeBridge.swift` | `private(set) var formatMenu: FormatMenu = .inactive` (**plain, not `@Published`** — `OutlineMenu` holds the bridge as `@ObservedObject` at `RootView.swift:56` and would re-render the nav bar on every focus change) + `case "setFormatMenu"`. | No |
+| `ios/Tests/main.swift` | `decodeFormatMenu` asserts. | No |
+
+**No `project.pbxproj` edit is needed.** `OlApp` is a `PBXFileSystemSynchronizedRootGroup` (`project.pbxproj:19-21`) listed in `fileSystemSynchronizedGroups` (`:67-69`), and `PBXSourcesBuildPhase.files` is empty (`:120-128`).
+
+### 5.3 `buildMenu` sketch
+
+```swift
+final class OlWebView: WKWebView {
+    weak var bridge: NativeBridge?
+    var onFormat: ((String) -> Void)?
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        // super FIRST: WebKit inserts its own items here.
+        super.buildMenu(with: builder)
+
+        // UIMenuSystem has only mainSystem and contextSystem, so this also
+        // covers the long-press context menu. Removing .format for .main took
+        // Format out of every UITextView in apps that tried it unguarded.
+        guard builder.system == .context else { return }
+
+        // Removal is UNCONDITIONAL on rich-editability, and deliberately not
+        // gated on the pushed cache. The cache arrives asynchronously; WebKit's
+        // own answer cannot be stale, and gating removal on an async push would
+        // leave the broken commands in place on exactly the presentations where
+        // we contribute nothing.
+        guard super.canPerformAction(#selector(UIResponder.toggleBoldface(_:)),
+                                     withSender: nil) else { return }
+        builder.remove(menu: .format)
+
+        // Insertion IS gated on the cache. No owner (nav mode, the template
+        // modal, a code-block NodeSelection) means no custom group.
+        let menu = bridge?.formatMenu ?? .inactive
+        guard menu.surface != nil, !menu.items.isEmpty else { return }
+
+        builder.insertSibling(
+            UIMenu(title: "",
+                   identifier: UIMenu.Identifier("ol.format"),
+                   options: .displayInline,
+                   children: menu.items.map { item in
+                       UIAction(title: item.title,
+                                identifier: .init("ol.format.\(item.key)")) {
+                           [weak self] _ in self?.onFormat?(item.key)
+                       }
+                   }),
+            afterMenu: .standardEdit)
+    }
+}
+```
+
+Every element carries a unique identifier — a duplicated `UIAction` anywhere in the tree silently drops its containing menu.
+
+### 5.4 What is verified vs assumed
+
+**Verified** (probe on iOS 26.5 simulator + SDK headers + WebKit source):
+- The callout is built through `UIMenuSystem.context`; `buildMenu(with:)` is consulted.
+- The chain walk halts at the first mutating responder (disassembly + probe).
+- `com.apple.menu.format` is the BIU group; `builder.remove(menu: .format)` removes it.
+- Closure-based `UIAction`s survive into the tree and are what WebKit itself uses.
+- `canPerformAction` on a `WKWebView` subclass is still in the validation path (`WKContentView` forwards to the web view).
+- Deployment target 17.0 in both configs (`project.pbxproj:147, :168`), so `displayAsPalette` (17.0), `keepsMenuPresented` (16.0), `preferredElementSize` (16.0) need no guards. `replace(menu:with:)` is ios(26.0) — avoid.
+- `WKUIDelegate`'s edit-menu hooks are animation-only; there is no content fallback.
+
+**Assumed, and named as such:**
+- ~~That the inline group **renders legibly** in the compact touch edit menu.~~ **Measured — see §11 G0.5.** Legible, but only two custom verbs ever fit on page 1; the rest are one `›` tap away.
+- ~~That the DOM selection survives presentation and the tap.~~ **Measured — see §11 G0.4.** It survives completely; there is no blur at all.
+- ~~That `canPerformAction` returning false closes the **hardware** Cmd+B/U path. **Probably false**.~~ **Measured, and the prediction was backwards — see §11 G0.6.** Returning false *does* suppress WebKit's editing command on iOS 26.5. Piece A still closes it for both surfaces regardless.
+- Subclassing `WKWebView` is community-blessed, not documented, and this behaviour changed once already (iOS 18.2).
+
+---
+
+## 6. Selection state sync
+
+The async push vs. synchronous `buildMenu` race is **designed out rather than mitigated**, in three moves:
+
+1. **The menu carries verbs, not state.** `format {key:"bold"}` means "toggle bold", resolved web-side from live `EditorState` at intent time. A stale cache can pick the wrong *item list*; it can never produce a wrong write.
+2. **What is cached changes rarely.** `{surface, empty, items}` moves on focus change and on an empty↔range flip — not per keystroke. Typing inside a range emits nothing. The state that *would* have raced (per-selection mark sets) is not sent at all.
+3. **Freshness where it matters is pulled, not pushed.** The gate that decides whether WebKit's broken Format group is removed is `super.canPerformAction(toggleBoldface:)` — WebKit's own `editorState.isContentRichlyEditable`, read synchronously, never stale. Only the *custom group's contents* depend on the cache.
+
+Degradation is always "missing", never "wrong": a stale-null cache means the plain callout, and the next focus repairs it. And even a stale non-null cache can only offer `code`/`clear` at a caret, where the commands themselves return false (`titleCommands.ts:220`).
+
+If the spike shows the cache is routinely cold at presentation, the fallback is one line: make `items()` unconditional (always five verbs) and drop `empty` from the payload entirely — then the only push left is claim/release.
+
+---
+
+## 7. Staging plan
+
+Every stage ships something and fails backwards without a contract change.
+
+### Stage A — Piece A. Web only. Merge unconditionally.
+`formatInputGuard.ts` + wiring in `TitleEditor.tsx:581`, `crepeConfig.ts:358`, `TemplateManager.tsx:124`. Covered by jsdom tests. **No gate** — this is a bug fix with no UIKit dependency, and it makes every later stage optional.
+
+### Stage 0 — UIKit spike. Throwaway branch, nothing merged.
+`OlWebView` with a `#if DEBUG` `buildMenu` that logs `builder.system` + the full identifier tree, removes `.format`, and inserts five hardcoded titled actions. Each handler `evaluateJavaScript`s `window.getSelection().toString()` + `document.activeElement.className` + `document.hasFocus()`.
+
+| Gate | Question | Fail → |
+|---|---|---|
+| G0.1 | Does our `buildMenu` run for the callout in *this* app? | **F1** |
+| G0.2 | Is Format gone from the *presented* menu (not just the tree)? | **F2** |
+| G0.3 | Do our items appear, and does tapping one fire? | **F1** |
+| G0.4 | Does the DOM selection survive to the handler? What does `document.hasFocus()` report? | keep `restoreIfCollapsed`; if the *range* is also wrong, → **F3** |
+| G0.5 | Do 5 inline titled items render legibly next to Cut/Copy/Paste/Look Up/Share on an iPhone? | trim to 3 verbs |
+| G0.6 | Hardware Cmd+U in the Crepe body with `canPerformAction` false — does anything happen? | expected: nothing, because Stage A already claimed it. Records the answer. |
+
+### Stage 1 — subtraction only. ~50 Swift lines, zero web change.
+`OlWebView` with `super` → `guard system == .context` → `guard canPerformAction(toggleBoldface:)` → `remove(menu: .format)`. No cache, no messages, no items. `WebShell` constructs it.
+
+Independently valuable and independently revertable: the callout loses three commands that Stage A already neutered. Both web toolbars still work.
+
+**G1:** callout shows Cut/Copy/Paste/… with no Format entry in a title, in the body, and in the template modal; long-press on a link/image still shows its normal menu; typing, undo and Yjs sync unaffected; VoiceOver still reads the callout.
+
+### Stage 2 — titles.
+`formatIntent.ts`, `titleFormatOwner.ts`, `TitleEditor` wiring, `notifyNative`, publisher + `case "format"`, pill suppression, `FormatMenu.swift`, items in `buildMenu`. Inline titled actions only.
+
+**G2:** select a word in an outline title → Bold/Italic/Strikethrough/Inline code/Clear appear; Bold bolds exactly that word; it is **one** undo step; the note header updates simultaneously (same fragment); the web pill does not appear; a caret callout offers three verbs and no Clear; a bold *row* → tapping Bold un-bolds that word alone (`notBold`); Escape to nav mode → callout offers nothing; the template modal → callout offers nothing and its own pill still works.
+
+### Stage 3 — body.
+`formatOwnerPlugin` (`$prose`, mirroring `selectionCountPlugin` at `crepeConfig.ts:335-356`), three keys, `yUndoPluginKey.getState(view.state)?.undoManager?.stopCapturing()`, `getGroup("formatting").clear()` on native.
+
+**G3:** same as G2 in the body; highlight/link/latex/code still reachable from the shrunken pill; a CodeMirror code-block selection produces no custom group.
+
+### Stage 4 — cosmetics. Only if G0.5 was green *and* a follow-up tap test shows `.on` renders.
+`.displayAsPalette` + SF Symbols + `UIAction.state` + `keepsMenuPresented`, driven by an `on: bool` field added to the item payload. Zero contract break; revert to Stage 2/3 at any time. **Budget for the callout dismissing after each toggle regardless** — applying a mark changes glyph metrics, and WebKit tears the callout down on a `VisuallyDistinct` selection change.
+
+### Fallbacks
+- **F1 — `buildMenu` unreachable.** Insertion dies; Stage 1's removal survives independently. Solve the collision from the other end: `webView(_:willPresentEditMenuWithAnimator:)` / `willDismiss…` (public WKUIDelegate, animation-only but they *do* report presentation) → native→web `edit-menu {presented}` → web toolbars hide while the callout is up. ~20 lines each side, no menu-content control needed.
+- **F2 — items insertable, Format not removable.** Offer only Strikethrough / Inline code / Clear (no WebKit equivalent, so no duplicates). Stage A already made WebKit's B/I harmless.
+- **F3 — the range is untrustworthy at intent time.** `run` no-ops rather than formatting the wrong text.
+- **F4 — `contenteditable="plaintext-only"`.** Named only so nobody rediscovers it as "simple": it kills Format validation with no native code, but prosemirror-view writes `contenteditable` from `computeDocDeco` and refuses to let the `attributes` prop override it, so every nav↔insert flip undoes it. Needs a `MutationObserver`, and it changes paste semantics. Bad fit for the body.
+
+---
+
+## 8. Test plan
+
+### vitest / jsdom
+- **`src/editor/formatInputGuard.test.ts`** — dispatch a real `InputEvent("beforeinput", {inputType:"formatBold", cancelable:true})` at a mounted title view: the bold mark lands, `defaultPrevented` is true. `formatUnderline` → prevented, nothing written. Unrelated inputTypes untouched.
+- **`src/formatIntent.test.ts`** — claim A → claim B → release A ⇒ B still owns (the single most valuable test; the failure is dev-only via StrictMode). `runFormatIntent` with no owner, with an unknown key, and with a key the owner does not publish ⇒ no throw, no call. No publisher ⇒ `items()` never invoked (spy) — the browser-no-op assertion made concrete. `refreshFormatMenu(otherToken)` publishes nothing.
+- **`src/titleFormatOwner.test.ts`** — real `EditorView` over a real `Y.XmlFragment`, following `TitleEditor.test.tsx:29-40`. `items()` omits `code`/`clear` at a caret. `run("bold")` inside a bold row writes `notBold`, asserted via `attributesOfMarks`. `restoreIfCollapsed`: publish over a range, collapse the selection elsewhere, `run("bold")` ⇒ the *published* range is bold. `run` after `destroy()` returns. `active()` false when `view.editable` is false.
+- **`src/components/TitleEditor.test.tsx`** — two views over one fragment (the file already does this at `:423-443`). Focusing the header claims; focusing the row re-claims; unmounting the row does not clear the header's claim. Must use `renderWithI18n` (`src/testUtils.tsx:11-21`).
+- **`src/hooks/useNativeShell.test.tsx`** — extend `installShell()`. A claim pushes one `setFormatMenu`; two identical states push once; `sendCommand({type:"format", key:"bold"})` reaches `runFormatIntent`; browser render pushes nothing and registers no handler.
+- **`SelectionToolbar`** — with `window.ol = { native: true }` the pill does not render over a live selection; without it, it does.
+
+### Swift (host macOS, no simulator)
+```sh
+swiftc -o /tmp/ol-check ios/OlApp/BundledWebSchemeHandler.swift \
+                        ios/OlApp/FormatMenu.swift ios/Tests/main.swift && /tmp/ol-check
+```
+Round-trip a well-formed payload; a missing `surface` → inactive; an item missing `title` → dropped, siblings survive (matching the `compactMap` leniency at `NativeBridge.swift:47-51`); every generated identifier unique.
+
+Write the "`FormatMenu.swift` must never import UIKit" rule into the README file table or the split erodes and the shell's only automated check silently stops covering this.
+
+### Manual (simulator/device — `simctl` cannot synthesize a tap, `ios/README.md:99-102`)
+Every G-gate above, as a scripted "Tap checklist" section in `ios/README.md`. Plus, once, while you have the simulator open: **does the callout's own Undo/Redo reach WebKit's `NSUndoManager` rather than the Y.UndoManager?** That is plausibly a second instance of the bug class this whole change exists to fix, and nobody has looked.
+
+### Untestable anywhere
+Palette/`.on` rendering, `keepsMenuPresented` survival, iPad presentation, and VoiceOver over the callout — all Stage 4 concerns, all hand-checked.
+
+---
+
+## 9. Explicitly not building
+
+| Not building | Trigger that changes it |
+|---|---|
+| **Checkmarks / `UIAction.state`** | Stage 4, only after a tap test shows `.on` renders in the compact edit menu. It is captured at build time and cannot be refreshed while presented. |
+| **`displayAsPalette`, `keepsMenuPresented`, SF Symbols** | Same gate. |
+| **Colours, background, presets (32 controls)** | Every value is a `var(--color-*)` token (`src/utils/palette.ts:58-68`) that Swift cannot resolve, and `setTitleValueMarks` does **no** whitelist check (`titleCommands.ts:178-196`) — a bridge value would be its first untrusted caller, rendering live, syncing into the Y.Doc, then silently dropped by `normalize`. If ever built: name-not-token on the wire, gated through `isAllowedColor` (`palette.ts:175`) before a command is constructed. |
+| **Body highlight colours** | Same, plus the mark carries an *attribute*, so `{key}` alone cannot express it. Stays in Crepe's pill, which Stage 3 keeps alive precisely for this. |
+| **Link** | `toggleLinkCommand` opens Crepe's web link-edit tooltip — a floating web surface over the callout, i.e. the problem being removed. Needs a native link sheet first. |
+| **Latex, `code` in the body** | Both live in Crepe's `"function"` group with link, and `GroupBuilder` has no per-item removal (`group-builder.ts:24-27`). Clearing it would take all three. |
+| **`fontFamily`, icon/iconColor, row NodeStyle, recursive "Clear all", copy-as-Markdown** | FormatPanel surface, reaching the style layer through `applyStyle` — a different write path. Never in a selection callout. |
+| **Underline mark in either schema** | Needs a markdown round-trip story (remark has no underline node) plus a `TITLE_MARK_NAMES` / Yjs delta-sanitizer migration. Removing WebKit's item is what makes today's silent no-op legible as an honest absence. |
+| **`overWholeTitle` at a caret** | That combinator is documented as context-menu-only (`titleCommands.ts:229-241`). A caret Bold arms `storedMarks`, same as Cmd+B — intended. |
+| **A `ping`-reply capability handshake** | If the spike shows `buildMenu` behaviour varies across iOS versions. ~10 lines: `{pong:true, formatMenu:true}` gating the pill suppression, so an old binary keeps the web toolbars. |
+| **An `epoch` echoed in the `format` payload** | If G0.4 shows the callout can survive a focus change to a different editor. Today WebKit tears the callout down on a visually-distinct selection change, so the window does not exist. The per-owner key check in `runFormatIntent` already prevents the throw. |
+| **`undoManager` for `NoteHeader`** | Not the "three inert lines" it looks like: `NoteHeader.tsx:25` already forwards the prop, so supplying it installs a second `titleUndoPlugin` on the shared manager, remounts the header view (it is a mount-effect dep at `TitleEditor.tsx:650`) and makes the header claim Cmd+Z. Separate change with its own tests. |
+| **Threading `TemplateManager` into any of this** | Its Crepe is built inline (`TemplateManager.tsx:52-123`), not through `buildCrepeEditor`. It gets Piece A and nothing else. Revisit if the modal ever gets native presentation. |
+| **Fixing `useNativeShell.ts:29` empty-list suppression** | Pre-existing bug (deleting the last outline leaves a stale native menu) sitting in the same effect a reviewer will read. Separate commit. |
+| **macOS / Catalyst** | `keepsMenuPresented` has no effect under Catalyst, and `WebShell.swift:94-99` already has the `NSViewRepresentable` branch waiting. |
+
+---
+
+## 10. Open risks, ranked
+
+1. ~~**The inline group renders badly in the compact iPhone edit menu.**~~ **Resolved by §11 G0.5, partially.** It renders legibly. The residual risk is different from the one predicted: the compact bar holds exactly five slots plus a chevron, WebKit takes three, so at most **two** custom verbs are ever on page 1 regardless of how many are published — and at a caret, only one. Trimming the list does not help. Decide the first two verbs deliberately; the rest are one tap away.
+2. **`WKWebView` subclassing is undocumented and the chain-walk rule came from disassembly.** It changed once already (iOS 18.2). *Resolves:* G0.1–G0.3 now; long-term, nothing. *Contained by:* Stage A means a regression costs the *menu*, never the document; Stage 1 and Stage 2 fail independently; F1 is a public-API fallback.
+3. ~~**Presenting the callout collapses the DOM selection.**~~ **Resolved by §11 G0.4 — it does not.** Zero focusout, zero window blur, `document.hasFocus()` stays true, selection byte-identical at build time and at intent time. `restoreIfCollapsed` is now optional insurance rather than load-bearing, and §4.3/§4.4's `document.hasFocus()` blur-discrimination rationale is void: there is no blur to discriminate. Rewrite both comments before implementing Stage 2.
+4. **`document.hasFocus()` does not discriminate a UIKit menu from an in-page focus move.** The `active` flag depends on it. *Resolves:* G0.4 logs it. *If wrong:* fall back to a short grace window on blur, or drop the blur-driven deactivation and accept a stale menu until the next focus.
+5. ~~**`canPerformAction` returning false does not close the hardware Cmd+B/U path.**~~ **Resolved by §11 G0.6 — the opposite is true.** With it forced false, the raw keydown still reaches the page but no `beforeinput formatBold` fires and the DOM is unchanged. Stage A's guard remains the load-bearing fix (it covers desktop and every non-WKWebView case); this now also works natively, on iOS 26.5.
+6. **Stage 3's `getGroup("formatting")` is read once at Crepe construction** (`useEditor(..., [])`, `EditorView.tsx:196`), keyed on `${activeId}-${i18n.locale}`. Reading `isNative()` (synchronous, constant for the page) rather than any async signal is what makes this safe — and the try/catch is what stops a Crepe upgrade renaming the group from failing editor construction on native only. *Resolves:* a Crepe version bump; re-check `toolbar/config.ts:48`.
+7. **Localization.** Item titles ride the `setFormatMenu` payload already translated by lingui, so this feature does **not** widen the English-only gap `ios/README.md:112-114` records for the nav bar. But if Stage 4 ever hardcodes a Swift string, it does. *Resolves:* keep titles on the wire.
+8. **`WebShell.send` swallows every error with `try?` (`WebShell.swift:48`)**, so a `format` that never reaches the page looks like a dead menu item. *Resolves:* a `#if DEBUG` log on the failure path while bringing Stage 2 up.
+9. **The callout's own Undo/Redo may bypass Yjs.** Unexamined, plausibly the same bug class this feature fixes. *Resolves:* one look during the G1 tap; record the answer in the README whether or not it is acted on.
+
+---
+
+## 11. Stage 0 results — measured on iOS 26.5 simulator
+
+Run 2026-08-11 against a throwaway probe app (a `WKWebView` subclass overriding
+`buildMenu(with:)` over a page with a rich contenteditable, a
+`contenteditable="plaintext-only"`, a `<textarea>` and plain non-editable text).
+Nothing from the probe is in this repo. **Verdict: go, with changes.**
+
+Method note, because it changes what is testable here forever: `simctl` really
+has no tap subcommand, but the Simulator is an ordinary Mac window, and
+`CGEvent` posted to `.cghidEventTap` drives real gestures and — with real
+`flagsChanged` transitions — hardware chords. `ios/README.md:99-102`'s "simctl
+can't synthesize a tap" is true of `simctl` and false of the machine. The
+`select-outline` / `new-outline` round trips it lists as unverifiable are
+reachable this way.
+
+| Gate | Result | What was measured |
+| --- | --- | --- |
+| G0.1 | **PASS** | A subclass `buildMenu(with:)` runs on every callout presentation. `builder.system == .context` in 26/26 builds; the main system never reached the web view, even with Cmd held. §5.1's chain-halt rule reproduced under real presentations: when the override mutates the builder, no responder above it is asked. |
+| G0.2 | **PASS** | `builder.remove(menu: .format)` removes Format from the **presented** menu, proven by A/B screenshots of two launches over the same selection, not by a tree diff. |
+| G0.3 | **PASS** | Five closure-based `UIAction`s in a `.displayInline` menu inserted with `insertSibling(afterMenu: .standardEdit)` appear and fire, from both the compact bar and the expanded list. Real HID input, not a synthetic builder. |
+| G0.4 | **PASS** | Selection survives presentation *and* the tap, with **zero** focusout and zero window blur. `sel`, `activeElement` and `hasFocus` identical at build time and inside the handler. |
+| G0.5 | **PARTIAL** | Legible, but the compact bar holds five slots plus a chevron and WebKit takes three (`Cut \| Copy \| Paste \| Bold \| Italic ›`; at a caret, `Paste \| Select \| Select All \| Bold ›`). Expanded, all five render fully. What we displace is `Replace…`, not Look Up/Share. |
+| G0.6 | **PASS** | Forcing `canPerformAction(toggleBoldface:)` false suppresses WebKit's bold editing command: keydown still reaches the page, no `beforeinput formatBold`, DOM unchanged. **Opposite of the §5.4 prediction.** |
+| guards | **PARTIAL** | `super.canPerformAction(toggleBoldface:)` is true only in the rich contenteditable — false for plaintext-only, `<textarea>` and non-editable selections, in each of which the override returned early and WebKit's menu was presented untouched. Non-editable selection could not be created by any synthesized gesture, so that leg is inferred from the false reading rather than from a presented menu. |
+
+Consequences beyond the crossed-out claims above:
+
+- **The callout dismisses the moment a custom action fires** (`ACTION FIRED` →
+  `willDismissEditMenu`, same gesture). Measured, not predicted. A multi-toggle
+  palette is impossible without `keepsMenuPresented`.
+- **`guard builder.system == .context` was never exercised** — zero main-system
+  builds reached the web view in 26 presentations. Keep it as defensive code for
+  iPad/Catalyst hardware-keyboard menus, but §5.3 should stop implying it is
+  load-bearing on iPhone. Untested there, not proven necessary.
+- **`canPerformAction(toggleBoldface:)` is queried 9–12 times per keypress while
+  Command is held.** The §5.3 version (a `super` call and a comparison) is fine;
+  anything expensive behind that override would not be.
+- The builder tree keeps `com.apple.menu.format` in cases where the presented
+  menu shows no Format row at all — WebKit strips it at presentation time. Direct
+  proof that a tree diff is not evidence about the presented menu.

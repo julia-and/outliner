@@ -21,6 +21,7 @@ import { editorViewCtx, commandsCtx } from "@milkdown/kit/core"
 import { clearTextInCurrentBlockCommand } from "@milkdown/kit/preset/commonmark"
 import { NodeSelection } from "@milkdown/prose/state"
 import { findWrapping } from "@milkdown/prose/transform"
+import { createFormatInputGuardPlugin } from "../editor/crepeConfig"
 import { createHighlightPlugins } from "../editor/highlightPlugin"
 import { createCalloutPlugins, calloutNode } from "../editor/calloutPlugin"
 import { createPlaceholderPlugins, placeholderNode, schedulePlaceholderEditMode } from "../editor/placeholderPlugin"
@@ -125,6 +126,14 @@ const TemplateContentEditor = ({
       ...createHighlightPlugins(),
       ...createCalloutPlugins({ onPickerRef: noopPickerRef }),
       ...createPlaceholderPlugins(),
+      // This Crepe is constructed inline rather than through
+      // `buildCrepeEditor`, so it inherits none of that function's plugin list
+      // and every shared behaviour has to be opted into by hand. Without this
+      // line the template editor would be the one surface in the app where the
+      // iOS callout's Bold still rewrites the DOM behind ProseMirror — and it
+      // is the surface least likely to be retested, because it lives behind a
+      // modal. See src/editor/formatInputGuard.ts.
+      createFormatInputGuardPlugin(),
     ])
     crepeRef.current = crepe
     crepe.create()
