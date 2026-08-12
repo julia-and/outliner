@@ -159,6 +159,51 @@ body {
   min-height: 100vh;
 }
 
+/* --- Native shell only ------------------------------------------------------
+   Set by main.tsx from isNative(), so none of this reaches a browser. Two
+   device-measured problems, both of which read as "the page is fighting me".
+
+   1. Focusing a form control zoomed the page. That is not pinch-zoom
+      misbehaving: WebKit magnifies any focused control whose computed
+      font-size is under 16px, and never zooms back out. `.searchInput` is 13px
+      (OutlineView.module.css) and the command palette's input is 15px
+      (CommandPalette.module.css). Raising them to 16px on native removes the
+      trigger rather than the capability — deliberate pinch-zoom still works,
+      which is why this is not `maximum-scale=1`. The rule is deliberately
+      blunt (every control, not the two known offenders) because the next
+      sub-16px input to be added would otherwise reintroduce the bug silently.
+
+   2. The page rubber-banded on top of the outline's own scroller. `body` has
+      `min-height: 100vh`, so the document is always at least viewport-tall and
+      WebKit gives it a bounce even when nothing overflows — two scrollers, and
+      the outer one wins the gesture. Pinning the app to exactly the viewport
+      leaves the inner containers as the only things that scroll. `100dvh`, not
+      `100vh`: with the URL-less WebView chrome there is no dynamic toolbar, but
+      the software keyboard still resizes the visual viewport.
+
+   `webView.scrollView.bounces = false` in WebShell.swift is the other half of
+   (2) — this rule stops the document from overflowing, that one stops WebKit
+   bouncing a document that does not. */
+html[data-native] {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+html[data-native] body {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  /* Belt to the braces above: a nested scroller that reaches its end must not
+     hand the gesture up to the document. */
+  overscroll-behavior: none;
+}
+
+html[data-native] input,
+html[data-native] textarea,
+html[data-native] select {
+  font-size: 16px;
+}
+
 /* What a title run is actually sitting on.
    `background-color` does not inherit and CSS has no `currentBackgroundColor`,
    so the effective pair is republished as custom properties, which do inherit.

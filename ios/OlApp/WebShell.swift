@@ -37,6 +37,16 @@ final class WebShell: ObservableObject {
         PlatformWebView.connect(webView, bridge: bridge) { [weak self] key in
             self?.send("format", ["key": key])
         }
+        // Half of the overscroll fix; the other half is `html[data-native]` in
+        // src/styles.css, which stops the document overflowing at all. Both are
+        // needed: WebKit gives the document scroller a bounce even when nothing
+        // overflows it, and on device that outer bounce wins the gesture from
+        // the outline's own scroller — the app reads as sliding around inside
+        // itself. Inner `overflow: auto` containers keep their own bounce,
+        // which is the part that should feel like iOS.
+        #if canImport(UIKit)
+        webView.scrollView.bounces = false
+        #endif
         #if DEBUG
         webView.isInspectable = true  // Safari ▸ Develop ▸ <device> ▸ ol
         #endif
