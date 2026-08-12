@@ -5,7 +5,9 @@ import reactRefresh from "eslint-plugin-react-refresh"
 import globals from "globals"
 
 export default tseslint.config(
-  { ignores: ["dist", "coverage", "node_modules", "src/locales/**", "src-tauri"] },
+  // "ios/build" is Xcode derived data — it contains a full copy of dist/, which
+  // the root-relative "dist" ignore does not catch.
+  { ignores: ["dist", "ios/build", "coverage", "node_modules", "src/locales/**", "src-tauri"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

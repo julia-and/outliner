@@ -19,6 +19,11 @@ dist-ssr
 # Secrets
 dexie-cloud.key
 
+# Xcode
+ios/build
+xcuserdata/
+*.xcuserstate
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

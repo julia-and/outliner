@@ -62,6 +62,12 @@ import {
   registerTitleView,
   unregisterTitleView,
 } from "../titleViewRegistry"
+import {
+  claimFormatOwner,
+  refreshFormatMenu,
+  releaseFormatOwner,
+} from "../formatIntent"
+import { makeTitleFormatOwner } from "../titleFormatOwner"
 import { touchNode } from "../nodeOps"
 import { getBindings, IS_MAC, matchesBinding } from "../utils/shortcuts"
 import { currentDateString, currentTimeString } from "../utils/dateTime"
@@ -486,9 +492,18 @@ function titleFormatInputPlugin(
         // No `undoManager.stopCapturing()` here, deliberately: this follows the
         // keymap's granularity (Cmd+B coalesces with adjacent typing), not
         // SelectionToolbar's, which forces its own undo step because a toolbar
-        // click is an isolated gesture (SelectionToolbar.tsx:258-263). A
-        // callout tap is arguably the second kind — revisit when Stage 2 moves
-        // this path to the bridge, and change both or neither.
+        // click is an isolated gesture (SelectionToolbar.tsx:258-263).
+        //
+        // Settled, since this comment used to defer the question to Stage 2 and
+        // Stage 2 has landed: the two paths did NOT merge, and they should not
+        // share a granularity. A callout tap no longer arrives here at all — it
+        // comes in over the bridge and reaches `titleFormatOwner.run`, which
+        // does force its own step, because the native shell removes WebKit's
+        // Format group from the presented menu (ios/OlApp/OlWebView.swift;
+        // ios/DESIGN-native-edit-menu.md §11 G0.2, measured by A/B screenshots
+        // rather than a builder-tree diff). What still arrives here is
+        // keyboard-shaped — hardware chords and the macOS Format menu — so
+        // keymap granularity is the right answer for it.
         runTitleCommand(view, toggleTitleMark(key, handlers.rowStyleOn(key)))
       }),
     },
@@ -587,6 +602,9 @@ export const TitleEditor = ({
   // Set by the mount effect, consumed by the editable effect below — the two
   // run in that order within one commit.
   const freshRef = useRef(false)
+  // Also set by the mount effect and called from the editable effect: it closes
+  // over the view and its format owner, neither of which exists in render.
+  const syncFormatMenuRef = useRef<(() => void) | null>(null)
 
   const handlersRef = useRef<TitleKeyHandlers | null>(handlers)
   handlersRef.current = handlers
@@ -663,18 +681,76 @@ export const TitleEditor = ({
           // Unconditional, unlike the guard above. The toolbar's own clicks ARE
           // docChanged, and it has to re-read its button states after them.
           bump()
+          // Unconditional for the same reason, and free for the view that does
+          // not own the native menu: `refreshFormatMenu` is identity-checked,
+          // so the other title view over this fragment costs one `!==` per
+          // keystroke here and never reads a selection or serializes a payload
+          // (src/formatIntent.ts). A refresh and not a claim — typing must not
+          // take a slot that a focus change gave to someone else.
+          refreshFormatMenu(view)
         },
       },
     )
     localViewRef.current = view
     setView(view)
     freshRef.current = true
+
+    // What the iOS selection callout formats when it is opened over this title.
+    // Built here because it captures the view, and it is the view that serves
+    // as its identity token (src/titleFormatOwner.ts).
+    const formatOwner = makeTitleFormatOwner(
+      view,
+      () => handlersRef.current?.rowStyleOn,
+      undoManager,
+    )
+    // Claim when this view is the one a format verb should reach, and otherwise
+    // re-state the menu — which publishes "nothing to offer" when we are still
+    // the owner, and costs one identity compare when we are not.
+    //
+    // The claim is NOT gated on `registerAsActive`. The registry's single slot
+    // is the active row's alone, but a format verb has to reach whichever of
+    // the two views over this fragment holds DOM focus, and the note header is
+    // as legitimate a target as the row (src/formatIntent.ts).
+    const syncFormatMenu = () => {
+      if (formatOwner.active()) claimFormatOwner(formatOwner)
+      else refreshFormatMenu(formatOwner.token)
+    }
+    syncFormatMenuRef.current = syncFormatMenu
+    // Once here, before any event, because a view can mount into a host that
+    // already holds DOM focus — and then no focus event ever fires.
+    //
+    // The editable effect below syncs on both of its exits and covers the
+    // ordinary paths, but its dep list is not this one's: a change to
+    // `undoManager`, `placeholder`, `registerAsActive` or `viewRef` re-runs the
+    // mount effect *alone*. That is not hypothetical: the note header's
+    // placeholder is a translated string (NoteHeader.tsx:121), so switching
+    // language remounts its view — EditorView.tsx's `useLingui` is what
+    // re-renders that subtree — while `editable`, `doc`, `nodeId` and
+    // `autoFocus` all stay put and the editable effect never runs.
+    // Measured in jsdom by re-rendering a focused editable title with a new
+    // placeholder: the successor is `document.activeElement` the instant it
+    // mounts, no focus and no blur fire, and without this line the native menu
+    // reads "nothing to offer" over a title the user is still typing in.
+    // `EditorView.destroy()` on a `mount:`-style view removes the
+    // `contenteditable` attribute without moving focus, which is the mechanism
+    // behind both that and StrictMode's one-focus-event-across-two-views.
+    syncFormatMenu()
+
     // `mount: host` makes the host itself the contenteditable, so
     // `view.dom === host`. focus and blur do not bubble and dispatch no
     // transaction, so these two listeners are the whole focus signal — and
     // `view.hasFocus()` is what arbitrates between this toolbar and the note
     // header's over the same fragment.
-    const onFocusChange = () => bump()
+    //
+    // The same signal drives the native menu, and one thing it does NOT need to
+    // do is second-guess the blur: presenting the iOS callout and tapping an
+    // item fire no focusout and no window blur at all
+    // (ios/DESIGN-native-edit-menu.md §11 G0.4, measured on 26.5). A blur here
+    // is a real one, so deactivating on it is right.
+    const onFocusChange = () => {
+      bump()
+      syncFormatMenu()
+    }
     host.addEventListener("focus", onFocusChange)
     host.addEventListener("blur", onFocusChange)
     // Both published before destroy is ever possible, and both cleared below
@@ -689,6 +765,13 @@ export const TitleEditor = ({
       host.removeEventListener("blur", onFocusChange)
       if (viewRef) viewRef.current = null
       if (registerAsActive) unregisterTitleView(mounted)
+      // Before `destroy()`, matching the ordering above, and identity-checked
+      // for a reason the registry's own comment does not cover: the note header
+      // binds this same fragment and may hold the slot. Clicking a different
+      // outline row unmounts the *old row's* view while the header is still
+      // focused and still the rightful owner, and an unchecked release would
+      // clear its claim (src/formatIntent.ts).
+      releaseFormatOwner(mounted)
       mounted.destroy()
       localViewRef.current = null
       setView(null)
@@ -717,7 +800,17 @@ export const TitleEditor = ({
     freshRef.current = false
     // A transition into editable is always the user asking to type. A view
     // that mounts already editable only is when the caller says so.
-    if (!editable || (fresh && !autoFocus)) return
+    if (!editable || (fresh && !autoFocus)) {
+      // On this return, not after the effect, and this is the whole reason the
+      // native menu needs a hook here at all: leaving insert mode is a
+      // `setProps` call, not a transaction, and Escape does not blur — so
+      // neither `dispatchTransaction` nor the focus listeners fire, and nothing
+      // else would ever tell the native side that the row it is offering Bold
+      // over has gone read-only. The design's "at the end of the editable
+      // effect" would be skipped by exactly this return.
+      syncFormatMenuRef.current?.()
+      return
+    }
     view.focus()
     const click = pendingClickRef.current
     pendingClickRef.current = null
@@ -727,6 +820,11 @@ export const TitleEditor = ({
         ? Selection.atEnd(view.state.doc)
         : TextSelection.near(view.state.doc.resolve(at))
     view.dispatch(view.state.tr.setSelection(selection).scrollIntoView())
+    // The mirror image: entering insert mode. The dispatch above refreshes, but
+    // a refresh is identity-checked and this view may not own the slot yet —
+    // and `view.focus()` fires no focus event when the host was already the
+    // active element, which is the case whenever a remount happens mid-edit.
+    syncFormatMenuRef.current?.()
     // doc/nodeId are here because moving the active row while staying in
     // insert mode remounts the view above without `editable` changing, and a
     // fresh view has neither focus nor a caret.
