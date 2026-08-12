@@ -1,6 +1,26 @@
-# Native iOS edit-menu formatting for `ol` — build document
+# Native iOS shell for `ol` — build document
 
-All `file:line` references below were read in this session against the working tree (`main`, `ios/` untracked).
+Started as the edit-menu formatting design (§1–§11) and widened after the first
+real-device drive (§12). The filename is unchanged on purpose: a dozen source
+comments cite it by path.
+
+**Where things stand.** Stage A, 1 and 2 are built; Stage 5 is built; §12
+records what a device found and §13–§14 are what follows from it.
+
+| | Stage | State |
+| --- | --- | --- |
+| A | `beforeinput` format guard | **merged** (PR #29) |
+| 0 | UIKit edit-menu spike | **done** — §11 |
+| 1 | Remove WebKit's Format group | **built**, unshipped |
+| 2 | Title formatting from the callout | **built**, unshipped |
+| 3 | Crepe body | not started |
+| 4 | Palette / checkmarks | not started, gated on §11 G0.5 |
+| 5 | Scroll & zoom | **built** — §12.1 |
+| 6 | Keyboard accessory bar | designed — §13 |
+| 7 | App bar → native chrome | designed — §14 |
+
+`file:line` references in §1–§11 were read against the working tree at the time
+each section was written; §12 onward against the tree on 2026-08-12.
 
 ---
 
@@ -37,19 +57,21 @@ Blur discrimination: `document.hasFocus()`. A blur while the document still has 
 
 ## 3. Bridge contract
 
-`window.ol.call` flattens as `Object.assign({ type }, payload || {})` (`ios/OlApp/WebShell.swift:38-41`) — **no payload key may be named `type`.** None below is.
+`window.ol.call` flattens as `Object.assign({ type }, payload || {})` (`ios/OlApp/WebShell.swift:53`) — **no payload key may be named `type`.** None below is.
 
 | Dir | Message | Payload | Fires | Volume |
 |---|---|---|---|---|
-| web→native | `setFormatMenu` | `{ surface: "title" \| "body" \| null, empty: bool, items: [{key, title}] }` | Whenever the serialized payload changes. Sources: owner claim (focus), owner release (teardown), `active` flip (blur / nav-mode / focus), empty↔range flip (from `dispatchTransaction`), locale change. | A handful per row entry. **Zero while typing inside a range** — `empty` and `items` do not move. |
-| native→web | `format` | `{ key: "bold" \| "italic" \| "strikethrough" \| "code" \| "clear" }` | A `UIAction` tap. Fire-and-forget (`WebShell.swift:44-55`). | Per tap. |
+| web→native | `setFormatMenu` | `{ surface: "title" \| "body" \| null, items: [{key, title}] }` | Whenever the serialized payload changes. Sources: owner claim (focus), owner release (teardown), `active` flip (blur / nav-mode / focus), locale change. | A handful per row entry. **Zero for any selection change** — neither `surface` nor `items` moves while one owner stays live. |
+| native→web | `format` | `{ key: "bold" \| "italic" \| "strikethrough" \| "code" \| "clear" }` | A `UIAction` tap. Fire-and-forget (`WebShell.swift:57-81`). | Per tap. |
+
+**Changed during Stage 2, and recorded rather than rewritten.** The payload above used to carry a third field, `empty: bool`, and `items` used to vary with it — three verbs at a caret, five over a range, as §4.3/§4.4 below still show. Both are gone, together, and the reasoning is §6's last paragraph, which named this exact shape as the fallback before it became the decision. The short version: a selection-dependent *list* is the one thing §6's "verbs, not state" argument does not protect, because the list decides reachability rather than outcome, and on iOS the callout is the only formatting surface a title has. `empty` went with it because nothing ever read it — `buildMenu` gated on `!items.isEmpty` — and a field on the wire that no consumer reads is a claim that the distinction still matters.
 
 Notes:
 
-- **No `setSelection`, no marks payload, no `on`/checkmark field, no `seq`.** `on` is deferred to Stage 4 (§7) because `UIAction.state` is captured at build time and its rendering in the compact touch menu is unverified. A `seq` monotonic guard is actively wrong here: `NativeBridge` is a `@StateObject` constructed once (`ios/OlApp/RootView.swift:4-11`) and outlives every page reload, so a per-page counter would freeze the cache after the first dev-server reload. The handler has no `await` before its mutations (`ios/OlApp/NativeBridge.swift:27-58`), so messages cannot interleave — do not add one.
+- **No `setSelection`, no marks payload, no `on`/checkmark field, no `seq`.** `on` is deferred to Stage 4 (§7) because `UIAction.state` is captured at build time and its rendering in the compact touch menu is unverified. A `seq` monotonic guard is actively wrong here: `NativeBridge` is a `@StateObject` constructed once (`ios/OlApp/RootView.swift:4-11`) and outlives every page reload, so a per-page counter would freeze the cache after the first dev-server reload. The handler has no `await` before its mutations (`ios/OlApp/NativeBridge.swift:54-96`), so messages cannot interleave — do not add one.
 - **Dedupe, never a timer.** `buildMenu(with:)` is synchronous and reads a warm cache; a trailing debounce can resolve after the menu was built and a leading throttle drops the final state. An exact-payload string compare in the single publisher is the whole guard.
 - **Do not reuse the pill's `dragging` gate** (`src/components/SelectionToolbar.tsx:373-395`). It suppresses until `pointerup`, and the iOS callout appears *on* pointerup.
-- **`notifyNative`, not `void callNative`.** Swift rejects unknown types (`NativeBridge.swift:56`) and nothing catches (`WebShell.swift:38-41`). Dev-server mode routinely runs a new bundle against an old binary (`ios/README.md:20-23`).
+- **`notifyNative`, not `void callNative`.** Swift rejects unknown types (`NativeBridge.swift:94`) and a bare `void callNative` leaves that rejection unhandled on the *web* side. The native side does log its own send failures under `#if DEBUG` (`WebShell.swift:57-81`) — see §10.8 — so this is about the web half only. Dev-server mode routinely runs a new bundle against an old binary (`ios/README.md:20-23`).
 
 ---
 
@@ -463,12 +485,16 @@ Every element carries a unique identifier — a duplicated `UIAction` anywhere i
 The async push vs. synchronous `buildMenu` race is **designed out rather than mitigated**, in three moves:
 
 1. **The menu carries verbs, not state.** `format {key:"bold"}` means "toggle bold", resolved web-side from live `EditorState` at intent time. A stale cache can pick the wrong *item list*; it can never produce a wrong write.
-2. **What is cached changes rarely.** `{surface, empty, items}` moves on focus change and on an empty↔range flip — not per keystroke. Typing inside a range emits nothing. The state that *would* have raced (per-selection mark sets) is not sent at all.
+2. **What is cached changes rarely.** `{surface, items}` moves on a claim, a release and an `active` flip — not per keystroke and not per selection. The state that *would* have raced (per-selection mark sets) is not sent at all.
 3. **Freshness where it matters is pulled, not pushed.** The gate that decides whether WebKit's broken Format group is removed is `super.canPerformAction(toggleBoldface:)` — WebKit's own `editorState.isContentRichlyEditable`, read synchronously, never stale. Only the *custom group's contents* depend on the cache.
 
-Degradation is always "missing", never "wrong": a stale-null cache means the plain callout, and the next focus repairs it. And even a stale non-null cache can only offer `code`/`clear` at a caret, where the commands themselves return false (`titleCommands.ts:220`).
+Degradation is always "missing", never "wrong": a stale-null cache means the plain callout, and the next focus repairs it.
 
-If the spike shows the cache is routinely cold at presentation, the fallback is one line: make `items()` unconditional (always five verbs) and drop `empty` from the payload entirely — then the only push left is claim/release.
+**What shipped, and the sentence this paragraph used to be.** It read: *"If the spike shows the cache is routinely cold at presentation, the fallback is one line: make `items()` unconditional (always five verbs) and drop `empty` from the payload entirely — then the only push left is claim/release."* That is now the built shape, and it was taken for a stronger reason than the one that named it.
+
+Move 1 above protects the *outcome* of a tap and says nothing about the *list*. The list decides reachability, and reachability has no second chance on this platform: the web pill is suppressed on native (`SelectionToolbar.tsx:417`) and iOS has no FormatPanel, so a verb absent from the callout is absent from the product — there is no menu, chord or panel the user could reach it by. The failure is silent in both directions: nothing logs, and the user cannot tell a verb that is missing from a verb that does not exist. Against that, the cost of the unconditional list is two rows at a caret that decline — `clear` is `clearTitleMarksInSelection` returning false (`titleCommands.ts:221`), `code` has no row-level form — i.e. one tap that visibly does nothing, and the compact bar shows at most one custom verb at a caret anyway (§11 G0.5), so the inert rows live behind the chevron. An inert row is legible; an unreachable verb is not.
+
+`empty` is dropped with it rather than kept "for the native side that might want it": no consumer ever read it (`buildMenu` gates on `!items.isEmpty`), and with the list no longer varying there is nothing left for it to disambiguate. The collapse in push volume — claim/release/`active`-flip only, nothing at all for a selection change — is a consequence, not the motive.
 
 ---
 
@@ -501,7 +527,7 @@ Independently valuable and independently revertable: the callout loses three com
 ### Stage 2 — titles.
 `formatIntent.ts`, `titleFormatOwner.ts`, `TitleEditor` wiring, `notifyNative`, publisher + `case "format"`, pill suppression, `FormatMenu.swift`, items in `buildMenu`. Inline titled actions only.
 
-**G2:** select a word in an outline title → Bold/Italic/Strikethrough/Inline code/Clear appear; Bold bolds exactly that word; it is **one** undo step; the note header updates simultaneously (same fragment); the web pill does not appear; a caret callout offers three verbs and no Clear; a bold *row* → tapping Bold un-bolds that word alone (`notBold`); Escape to nav mode → callout offers nothing; the template modal → callout offers nothing and its own pill still works.
+**G2:** select a word in an outline title → Bold/Italic/Strikethrough/Inline code/Clear appear; Bold bolds exactly that word; it is **one** undo step; the note header updates simultaneously (same fragment); the web pill does not appear; a caret callout offers the **same five** (`Inline code` and `Clear formatting` are inert there — see §3's change note and §6); a bold *row* → tapping Bold un-bolds that word alone (`notBold`); Escape to nav mode → callout offers nothing; the template modal → callout offers nothing and its own pill still works.
 
 ### Stage 3 — body.
 `formatOwnerPlugin` (`$prose`, mirroring `selectionCountPlugin` at `crepeConfig.ts:335-356`), three keys, `yUndoPluginKey.getState(view.state)?.undoManager?.stopCapturing()`, `getGroup("formatting").clear()` on native.
@@ -510,6 +536,11 @@ Independently valuable and independently revertable: the callout loses three com
 
 ### Stage 4 — cosmetics. Only if G0.5 was green *and* a follow-up tap test shows `.on` renders.
 `.displayAsPalette` + SF Symbols + `UIAction.state` + `keepsMenuPresented`, driven by an `on: bool` field added to the item payload. Zero contract break; revert to Stage 2/3 at any time. **Budget for the callout dismissing after each toggle regardless** — applying a mark changes glyph metrics, and WebKit tears the callout down on a `VisuallyDistinct` selection change.
+
+> **Stages 5–7 are not in this plan.** They came out of the first device drive
+> and are staged separately: §12.1 (scroll & zoom, built), §13 (keyboard
+> accessory bar), §14 (app bar → native chrome). None of them blocks Stage 3 or
+> Stage 4, and §13 and §14 do not block each other.
 
 ### Fallbacks
 - **F1 — `buildMenu` unreachable.** Insertion dies; Stage 1's removal survives independently. Solve the collision from the other end: `webView(_:willPresentEditMenuWithAnimator:)` / `willDismiss…` (public WKUIDelegate, animation-only but they *do* report presentation) → native→web `edit-menu {presented}` → web toolbars hide while the callout is up. ~20 lines each side, no menu-content control needed.
@@ -577,7 +608,7 @@ Palette/`.on` rendering, `keepsMenuPresented` survival, iPad presentation, and V
 5. ~~**`canPerformAction` returning false does not close the hardware Cmd+B/U path.**~~ **Resolved by §11 G0.6 — the opposite is true.** With it forced false, the raw keydown still reaches the page but no `beforeinput formatBold` fires and the DOM is unchanged. Stage A's guard remains the load-bearing fix (it covers desktop and every non-WKWebView case); this now also works natively, on iOS 26.5.
 6. **Stage 3's `getGroup("formatting")` is read once at Crepe construction** (`useEditor(..., [])`, `EditorView.tsx:196`), keyed on `${activeId}-${i18n.locale}`. Reading `isNative()` (synchronous, constant for the page) rather than any async signal is what makes this safe — and the try/catch is what stops a Crepe upgrade renaming the group from failing editor construction on native only. *Resolves:* a Crepe version bump; re-check `toolbar/config.ts:48`.
 7. **Localization.** Item titles ride the `setFormatMenu` payload already translated by lingui, so this feature does **not** widen the English-only gap `ios/README.md:112-114` records for the nav bar. But if Stage 4 ever hardcodes a Swift string, it does. *Resolves:* keep titles on the wire.
-8. **`WebShell.send` swallows every error with `try?` (`WebShell.swift:48`)**, so a `format` that never reaches the page looks like a dead menu item. *Resolves:* a `#if DEBUG` log on the failure path while bringing Stage 2 up.
+8. ~~**`WebShell.send` swallows every error with `try?`**, so a `format` that never reaches the page looks like a dead menu item.~~ **Done.** `send` is a `do`/`catch` with a `#if DEBUG print("ol: send(\(type)) failed: …")` (`WebShell.swift:57-81`) — the mitigation this row asked for, landed while bringing Stage 2 up. It is still fire-and-forget: there is no caller to report to and the web side treats a command that never lands as an ordinary state. Any comment claiming a `try?` or "no error channel" is describing the pre-Stage-2 file.
 9. **The callout's own Undo/Redo may bypass Yjs.** Unexamined, plausibly the same bug class this feature fixes. *Resolves:* one look during the G1 tap; record the answer in the README whether or not it is acted on.
 
 ---
@@ -605,7 +636,7 @@ reachable this way.
 | G0.4 | **PASS** | Selection survives presentation *and* the tap, with **zero** focusout and zero window blur. `sel`, `activeElement` and `hasFocus` identical at build time and inside the handler. |
 | G0.5 | **PARTIAL** | Legible, but the compact bar holds five slots plus a chevron and WebKit takes three (`Cut \| Copy \| Paste \| Bold \| Italic ›`; at a caret, `Paste \| Select \| Select All \| Bold ›`). Expanded, all five render fully. What we displace is `Replace…`, not Look Up/Share. |
 | G0.6 | **PASS** | Forcing `canPerformAction(toggleBoldface:)` false suppresses WebKit's bold editing command: keydown still reaches the page, no `beforeinput formatBold`, DOM unchanged. **Opposite of the §5.4 prediction.** |
-| guards | **PARTIAL** | `super.canPerformAction(toggleBoldface:)` is true only in the rich contenteditable — false for plaintext-only, `<textarea>` and non-editable selections, in each of which the override returned early and WebKit's menu was presented untouched. Non-editable selection could not be created by any synthesized gesture, so that leg is inferred from the false reading rather than from a presented menu. |
+| guards | **PASS** | `super.canPerformAction(toggleBoldface:)` is true only in the rich contenteditable — false for plaintext-only, `<textarea>` and non-editable selections, in each of which the override returned early and WebKit's menu was presented untouched. All four legs read against a presented menu. (Recorded here as PARTIAL until this pass: the non-editable leg was thought unsynthesizable and inferred from the `false` reading alone. The F1 run had in fact selected `user-select: all` static text and a menu *was* presented over it — the log was there, the row had not been updated to match it.) |
 
 Consequences beyond the crossed-out claims above:
 
@@ -622,3 +653,185 @@ Consequences beyond the crossed-out claims above:
 - The builder tree keeps `com.apple.menu.format` in cases where the presented
   menu shows no Format row at all — WebKit strips it at presentation time. Direct
   proof that a tree diff is not evidence about the presented menu.
+
+---
+
+## 12. First device drive — 2026-08-12
+
+Stages A/1/2 exercised on real hardware with the debugger attached. The edit
+menu itself was judged to have potential; everything below is what the device
+exposed that the simulator and the design had both missed. Two of the three are
+not about the edit menu at all, which is why this document's scope widened here.
+
+### 12.1 Scroll and zoom — **fixed, Stage 5**
+
+Two distinct faults that read as one "the page is fighting me":
+
+- **Focusing a form control zoomed the page and never zoomed back.** Not
+  pinch-zoom misbehaving: WebKit magnifies any focused control whose computed
+  font-size is under 16px. `.searchInput` is 13px
+  (`src/components/OutlineView.module.css:24`) and the command palette's input
+  is 15px (`src/components/CommandPalette.module.css:46`).
+- **The page rubber-banded on top of the outline's own scroller.** `body` sets
+  `min-height: 100vh` (`src/styles.css`), so the document is always at least
+  viewport-tall and WebKit bounces it even with nothing overflowing. Two
+  scrollers, outer one wins the gesture.
+
+Shipped fix, three parts: an `html[data-native]` block in `src/styles.css`
+raising **all** form controls to 16px (blunt on purpose — the next sub-16px
+input would otherwise reintroduce it silently) and pinning the app to `100dvh`
+with `overflow: hidden`; the attribute set from `isNative()` in `src/main.tsx`
+before first paint, not in an effect, because one frame at browser geometry is a
+visible jump on device; and `webView.scrollView.bounces = false` in
+`WebShell.swift`. Both halves of the overscroll fix are needed — the CSS stops
+the document overflowing, the Swift stops WebKit bouncing one that doesn't.
+
+**Deliberately kept: pinch-zoom.** Removing the trigger, not the capability. No
+`maximum-scale=1`. Revisit only if a later drive shows deliberate zoom is itself
+a problem.
+
+### 12.2 The keyboard gap is wider than indent/outdent
+
+The reported symptom was that adding, indenting and outdenting are impossible.
+The actual scope is larger, and worth stating plainly because it shapes §13:
+
+**Nav mode is unreachable on a phone.** Every binding in `src/utils/shortcuts.ts`
+assumes a hardware keyboard *and* that focus is not in a text field. On iOS you
+are either typing (software keyboard up, so single letters are text) or looking
+at the screen (no keyboard at all, so no key events exist). `i`, `e`, `f`, `c`,
+`x`, `v`, Backspace and every arrow binding have no route.
+
+What survives today: `Enter` → `node.add-sibling`. That is the whole set.
+
+What is lost: indent/outdent (`Tab`), add child and add root (`Cmd+Enter`,
+`Cmd+Shift+Enter`), move node (`Cmd+↑/↓`), delete, cut/copy/paste, undo/redo,
+leave edit mode (`Escape`), and all of nav mode.
+
+**Consequence accepted, not worked around:** on iOS the app becomes *always
+editing*. Tap a row → keyboard and accessory bar. Dismiss the keyboard → nav
+mode, which has no touch commands. Nav mode is the primary mode on desktop and
+decorative on device. That is the agreed watering-down, not an oversight.
+
+### 12.3 The app bar has to move
+
+`SplitLayout.tsx:112-137` — outline switcher (already native), template manager,
+dark-mode toggle, sync button, settings menu. Web chrome inside a native shell
+reads wrong on device. §14.
+
+---
+
+## 13. Stage 6 — keyboard accessory bar
+
+**Native, not web.** An earlier steer in this project said WKWebView had no
+public hook for `inputAccessoryView`. That was wrong, and the correction changes
+the design.
+
+### 13.1 The seam, read from WebKit source
+
+```objc
+// WKContentViewInteraction.mm:4340 — the private first responder forwards out
+- (UIView *)inputAccessoryView { return [_webView inputAccessoryView]; }
+
+// WKWebView.mm:4369 — whose default asks back for the standard bar
+- (UIView *)inputAccessoryView { return [_contentView inputAccessoryViewForWebView]; }
+
+// WKContentViewInteraction.mm:4345 — WebKit's own Previous/Next/Done bar
+- (UIView *)inputAccessoryViewForWebView {
+    if (![self requiresAccessoryView]) return nil;
+    return [_formInputSession customInputAccessoryView] ?: self.formAccessoryView;
+}
+```
+
+`WKContentView` forwards to the `WKWebView`, so an override on `OlWebView`
+intercepts the first hop. `UIResponder.inputAccessoryView` is public and
+overridable — a Swift `override`, no swizzling, no private symbols. The
+`ForWebView` suffix is WebKit's convention for precisely this: subclasses
+override the public property and `super.inputAccessoryView` still returns the
+default bar. Same shape as the `buildMenu` seam in §5.1, and it lands in the
+same file.
+
+Why this beats a web bar positioned with `VisualViewport`: keyboard tracking is
+free, safe-area is free, it is correct when a hardware keyboard is attached
+(bar floats, no keyboard), and it does not fight the `overflow: hidden` pin
+Stage 5 just added. It appears only when web content has focus, which is exactly
+when it is wanted.
+
+The cost, stated honestly: every button is a bridge round trip rather than a
+direct `dispatchOutlineKey` call, and enabled state has to be pushed and can go
+stale.
+
+### 13.2 Commands
+
+Seven, and the list is not the desktop set — it is what a thumb needs.
+
+| Button | Command | Note |
+| --- | --- | --- |
+| ⇤ | `node.outdent` | |
+| ⇥ | `node.indent` | |
+| ↑ | `node.move-up` | |
+| ↓ | `node.move-down` | |
+| + | `node.add-sibling` | `Enter` already works; the button is for discoverability |
+| +→ | `node.add-child` | |
+| 🗑 | `node.delete` | **Only** because the long-press menu was declined — this is the sole command surface, and delete cannot be the one basic function with no route |
+| Done | dismiss keyboard | `Escape` has no key on iOS |
+
+Undo/redo are deliberately absent: §10.9 records that WebKit's own undo may
+bypass `Y.UndoManager` and nobody has looked. Adding an undo button before
+resolving that would ship a second route into a known-unexamined bug.
+
+### 13.3 Bridge contract
+
+Same shape as `setFormatMenu` / `format`, and for the same reasons — verbs, not
+state, so a stale cache picks a wrong *button list*, never a wrong write.
+
+| Dir | Message | Payload |
+| --- | --- | --- |
+| web→native | `setOutlineBar` | `{ active: bool, items: [{ command, title, enabled }] }` |
+| native→web | `outline-command` | `{ command: "node.indent" \| … }` |
+
+`enabled` is presentational only. The web side re-checks on receipt: a tapped
+command that is no longer legal declines, exactly as `runFormatIntent` validates
+against the owner's own list. Call `reloadInputViews()` when the item list
+changes while the keyboard is up.
+
+### 13.4 Staging and gates
+
+- **6a** — the override returning a static, wired-up `UIToolbar`. Proves the
+  seam on device before any contract work. **G6a:** the bar appears when a title
+  takes focus, disappears when it loses focus, sits above the keyboard, and
+  survives rotation.
+- **6b** — the bridge, the seven commands, the enabled state.
+  **G6b:** each command does on device what its desktop binding does; indent at
+  depth 0 declines rather than corrupting; delete removes the right row; Done
+  dismisses without losing the caret position.
+
+Fallback if the override does not hold on a future iOS: the `VisualViewport` web
+bar. Strictly worse, still viable, and the command layer is unchanged either
+way — only the presentation moves.
+
+---
+
+## 14. Stage 7 — app bar → native chrome
+
+All four decided. Current source: `src/components/SplitLayout.tsx:112-137`.
+
+| Web today | Native | Note |
+| --- | --- | --- |
+| Outline switcher | already native (`OutlineMenu`) | §"The one piece of chrome moved so far" in ios/README.md |
+| Settings menu — direction, outline-only, locale | `•••` nav-bar menu | |
+| Dark-mode toggle | native toggle in that menu | |
+| Sync button | nav-bar indicator | App state, not document state — arguably belongs native more than the rest |
+| Template manager | native sheet | Its Crepe editor stays web; only presentation moves |
+| Keyboard shortcuts dialog | **dropped on native** | Meaningless without a hardware keyboard. Hidden, not ported. |
+
+**Open problem, flagged not solved: localization.** `ios/README.md` already
+records that native menu strings are English-only while the web app runs lingui
+with real catalogs. A native *locale switcher* makes that gap absurd — the user
+picks Norwegian from an English menu and the chrome stays English. Either the
+Swift side gets a real localization story before this ships, or the locale
+control stays in the web settings surface while everything else moves. Decide
+before building §14, not during.
+
+Once the web toolbar is empty on native, `SplitLayout`'s toolbar row should be
+suppressed under `isNative()` the same way `SelectionToolbar` is — not deleted,
+since the browser build still needs every one of these.

@@ -14,7 +14,7 @@
 //     the injected <u> is parsed away again — a visible flash, and a stray
 //     element in the fragment on the way through. This is precisely the
 //     failure `TitleEditor` already answers for the keyboard by claiming Cmd+U
-//     in its keymap (src/components/TitleEditor.tsx:440-443). Everything below
+//     in its keymap (src/components/TitleEditor.tsx:446-449). Everything below
 //     is that one defence generalised to the sources a keymap cannot see: the
 //     iOS selection callout, the macOS Format menu, and hardware chords inside
 //     the Crepe body, none of which arrive as a keydown this app can read.
