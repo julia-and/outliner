@@ -175,9 +175,18 @@ final class OlWebView: WKWebView {
         bar.autoresizingMask = .flexibleWidth
         bar.allowsSelfSizing = true
 
+        // Without a configuration, `UIImage(systemName:)` renders at the 17pt
+        // body text size, which is what a symbol inside a *label* wants and far
+        // too small for a 46pt tap target — on device the glyphs read as
+        // shrunken rather than as buttons. 22pt is the size UIKit's own bar
+        // items use, and it is a size, not a scale: `.large` would key off the
+        // button's font and drift with Dynamic Type in a strip whose height is
+        // fixed at 44pt.
+        let glyph = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+
         var buttons: [UIButton] = Self.barItems.map { item in
             let button = UIButton(type: .system)
-            button.setImage(UIImage(systemName: item.symbol), for: .normal)
+            button.setImage(UIImage(systemName: item.symbol, withConfiguration: glyph), for: .normal)
             button.accessibilityLabel = item.label
             button.addAction(
                 UIAction { [weak self] _ in self?.onOutlineCommand?(item.command) },
@@ -193,7 +202,10 @@ final class OlWebView: WKWebView {
         // system's own dismiss glyph, so it needs neither translation nor
         // explanation.
         let done = UIButton(type: .system)
-        done.setImage(UIImage(systemName: "keyboard.chevron.compact.down"), for: .normal)
+        done.setImage(
+            UIImage(systemName: "keyboard.chevron.compact.down", withConfiguration: glyph),
+            for: .normal
+        )
         done.accessibilityLabel = "Done"
         done.addAction(
             UIAction { [weak self] _ in
