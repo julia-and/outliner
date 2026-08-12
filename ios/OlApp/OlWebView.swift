@@ -195,9 +195,24 @@ final class OlWebView: WKWebView {
         // Pinned to the safe area horizontally so the outer buttons stay clear
         // of the home indicator's inset in landscape, and to the bar's own
         // edges vertically because the bar *is* the safe strip.
+        //
+        // The extra inset is for the screen's rounded corners. It only matters
+        // when the bar is the bottom-most thing on screen — with a software
+        // keyboard up the keyboard is below it and the curve is nowhere near —
+        // but that case is real: attach a hardware keyboard and the bar docks
+        // at the bottom edge, which is exactly how the simulator run that
+        // produced this code was configured. At 8 buttons on a 402pt portrait
+        // phone this leaves ~46pt each, still above the 44pt minimum tap
+        // target. If a device drive says it reads as crowded rather than
+        // merely tight, the next moves in order are: drop the dismiss glyph
+        // (tapping outside the row blurs too, so it is the least essential of
+        // the eight), then make the stack scroll horizontally — deferred, since
+        // Stage 6b pushes the same seven commands and nothing yet varies the
+        // count (§13.5).
+        let cornerInset: CGFloat = 12
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.trailingAnchor),
+            stack.leadingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.leadingAnchor, constant: cornerInset),
+            stack.trailingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.trailingAnchor, constant: -cornerInset),
             stack.topAnchor.constraint(equalTo: bar.topAnchor),
             stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
         ])

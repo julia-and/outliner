@@ -822,6 +822,49 @@ changes while the keyboard is up.
   Harmless with a software keyboard up, which is the phone case. Fix if the
   device drive finds it ugly: an opaque background, or have the web viewport
   account for the bar's height.
+### 13.5 Bar width, and what the footer does about it
+
+Two constraints came out of looking at 6a on screen, both about the same 44pt
+strip.
+
+**Rounded corners bound the item count.** The bar only reaches the screen's
+bottom edge when nothing is below it — with a software keyboard up the keyboard
+is, and the curve is nowhere near. But the hardware-keyboard case docks it at
+the very bottom, so the outer buttons can crowd the corner radius. Handled with
+a 12pt horizontal inset on top of the safe area, which leaves ~46pt per button
+at eight buttons on a 402pt portrait phone — still above the 44pt tap-target
+minimum.
+
+If a device drive says that reads as crowded rather than merely tight, the
+escalation is ordered and deliberate:
+
+1. **Drop the dismiss glyph to get to seven.** Tapping outside the row blurs
+   too, so it is the least essential of the eight.
+2. **Make the stack scroll horizontally.** Deferred, not rejected — it is the
+   only option that survives a list that grows, and Stage 3 (the Crepe body)
+   would grow it. But 6b pushes the same seven commands, so nothing varies the
+   count yet, and a swipe hides commands behind a gesture nobody is told about.
+
+**The word-count footer loses the fight and yields.** `.editor-footer` sits
+exactly where the bar lands, and `UIInputView`'s translucent keyboard material
+means the counts read straight through it. Hidden on native whenever anything
+in the document has focus:
+
+```css
+html[data-native]:has(:focus) .editor-footer { display: none; }
+```
+
+No bridge message: the bar is present exactly when web content holds focus,
+which is the same condition `:has(:focus)` already asks. Hidden rather than
+removed, so the counts stay live and return the moment focus leaves. Finding
+them a permanent home on a phone is open — the nav bar is the obvious candidate
+once Stage 7 owns it.
+
+**iPad is out of scope here.** More width makes the item count a non-issue, and
+`inputAssistantItemForWebView` (WKContentViewInteraction.mm:4335) is a different
+and probably better seam there — leading/trailing bar button groups in the
+shortcut bar rather than a full accessory view. Revisit after Stage 7.
+
 - **6b** — the bridge, the seven commands, the enabled state.
   **G6b:** each command does on device what its desktop binding does; indent at
   depth 0 declines rather than corrupting; delete removes the right row; Done
