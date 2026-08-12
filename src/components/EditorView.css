@@ -86,6 +86,25 @@
   color: var(--text-secondary);
 }
 
+/* The native keyboard accessory bar lands exactly here, and the two fight: the
+   bar is a translucent keyboard material, so the counts read straight through
+   it (ios/DESIGN-native-edit-menu.md §13.4). The bar is present whenever web
+   content holds focus, which is precisely what `:has(:focus)` asks — so no
+   bridge message is needed to know when to yield, and nothing has to stay in
+   sync with the native side.
+
+   `:focus` rather than `:focus-within`: the latter would match while focus is
+   anywhere inside this subtree's ancestors too. This is document-wide on
+   purpose — the bar appears for the filter field and the command palette as
+   much as for a title, at least until Stage 6b gates it on the web app's own
+   answer, and the counts are equally unreadable in all three cases.
+
+   Hidden, not removed: the counts stay live and reappear the moment focus
+   leaves. A better home for them on a phone is an open question (§13.5). */
+html[data-native]:has(:focus) .editor-footer {
+  display: none;
+}
+
 .editor-footer-counts {
   display: flex;
   gap: 16px;

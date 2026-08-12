@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
+import { t } from "@lingui/core/macro"
 import { Trans } from "@lingui/react/macro"
 import * as Y from "yjs"
 import { DexieYProvider } from "y-dexie"
@@ -25,6 +26,7 @@ import {
   consumeIsJustCreated,
 } from "./store"
 import { WelcomeScreen } from "./components/WelcomeScreen"
+import { useNativeShell } from "./hooks/useNativeShell"
 
 export const App = ({ initPromise }: { initPromise: Promise<boolean> }) => {
   const [ready, setReady] = useState(false)
@@ -79,6 +81,16 @@ export const App = ({ initPromise }: { initPromise: Promise<boolean> }) => {
     setActiveOutlineId(id)
     setActiveOutlineIdState(id)
   }, [])
+
+  const handleCreateUntitled = useCallback(
+    () => void handleCreateLocal(t`Untitled`),
+    [handleCreateLocal],
+  )
+  useNativeShell({
+    activeOutlineId,
+    onSelect: handleSelectOutline,
+    onCreate: handleCreateUntitled,
+  })
 
   if (!ready) {
     return (

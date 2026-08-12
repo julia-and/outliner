@@ -53,6 +53,7 @@ import {
   type TitleToggleKey,
 } from "../titleCommands"
 import type { MarkAttributes } from "../types"
+import { isNative } from "../native"
 import { colorLabel, COLOR_PALETTE, PRESETS } from "../utils/palette"
 import { Popover } from "./Popover"
 import styles from "./SelectionToolbar.module.css"
@@ -394,7 +395,27 @@ export const TitleSelectionToolbar = ({
     }
   }, [view])
 
-  if (!view || view.isDestroyed || suppressed || dragging) return null
+  // `isNative()` belongs on this line and nowhere else. Every hook is above it,
+  // so no Rules-of-Hooks violation and no prop to thread through `TitleEditor`
+  // and its two call sites — and `Pill` cannot host it, for the reason its own
+  // doc comment gives (:203-213).
+  //
+  // On iOS the selection callout is the formatting surface. It anchors to the
+  // same selection rectangle this pill does and it now carries the same verbs
+  // (src/titleFormatOwner.ts), so leaving both up would mean two overlapping
+  // toolbars over one range — the thing this whole change exists to remove.
+  //
+  // Not the `dragging` gate's job either, and not reusable as one: that gate
+  // holds until `pointerup` (:373-379), which is when the callout arrives.
+  //
+  // The consequence, named rather than discovered later: a bundle running
+  // against a native binary that predates the edit-menu work loses the pill and
+  // gets nothing back — `window.ol.native` says "native shell", not "this shell
+  // builds a format menu". The fix if that ever bites in practice is the
+  // capability handshake in ios/DESIGN-native-edit-menu.md §9, not a second
+  // gate here.
+  if (!view || view.isDestroyed || suppressed || dragging || isNative())
+    return null
   const { empty, from, to } = view.state.selection
   if (empty || view.state.doc.textBetween(from, to) === "") return null
   // The single activeElement is what makes the row's toolbar and the note

@@ -4,6 +4,7 @@ import { I18nProvider } from "@lingui/react"
 import { i18n } from "./i18n"
 import { App } from "./App"
 import { initStore } from "./store"
+import { isNative } from "./native"
 import "./styles.css"
 
 if ("serviceWorker" in navigator) {
@@ -25,6 +26,17 @@ if ("serviceWorker" in navigator) {
     })
   })
 }
+
+// Opens the `html[data-native]` block in styles.css — the focus-zoom and
+// overscroll fixes, which must not reach a browser. Set here rather than from a
+// component because it has to be true before first paint: a class toggled in an
+// effect would let one frame render at the browser's geometry, and on device
+// that frame is a visible jump.
+//
+// An attribute on <html>, not a class: `window.ol` is injected at
+// documentStart, so `isNative()` is already answerable here, and <html> is the
+// only element guaranteed to exist this early.
+if (isNative()) document.documentElement.setAttribute("data-native", "")
 
 const initPromise = initStore()
 
