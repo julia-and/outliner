@@ -827,35 +827,44 @@ changes while the keyboard is up.
 Two constraints came out of looking at 6a on screen, both about the same 44pt
 strip.
 
-**Rounded corners bound the item count.** The bar only reaches the screen's
-bottom edge when nothing is below it — with a software keyboard up the keyboard
-is, and the curve is nowhere near. But the hardware-keyboard case docks it at
-the very bottom, so the outer buttons can crowd the corner radius. Handled with
-a 12pt horizontal inset on top of the safe area, which leaves ~46pt per button
-at eight buttons on a 402pt portrait phone — still above the 44pt tap-target
-minimum.
+**Seven items, no Glass background, and the platform control.** This took four
+passes on a device and the lesson is worth more than the layout.
 
-**The clipping was mostly vertical, not horizontal, and the first fix missed
-it.** A device screenshot showed the outer glyphs sheared along the bottom edge:
-an accessory view docked at the bottom sits over the home indicator's safe
-strip, and a fixed 44pt frame puts its content *inside* that strip. Pinning
-content to `safeAreaLayoutGuide` alone does not help — that squeezes 44pt of
-buttons into the ~10pt left over. The view has to grow: `OutlineBarView`
-declares 44pt of *content* height via `intrinsicContentSize` and sets
-`allowsSelfSizing`, which is what makes UIKit consult that declaration for an
-input view and add the inset on top. With the content raised clear of the
-bottom, the corner curve stops being a serious threat to the outer buttons
-too — the tightest part of the radius is below them now.
+`UIToolbar` was right from the start; eight items were not. Eight overflowed a
+402pt portrait phone, so it became a `UIStackView` on `.fillEqually` inside a
+`UIInputView` — which fixed the overflow and threw away everything else the
+platform control had been providing. Safe-area growth over the home indicator,
+iOS 26's button chrome, and glyph sizing each then had to be hand-rebuilt, and
+each rebuild looked worse on a device than the toolbar had:
 
-If a device drive says that reads as crowded rather than merely tight, the
-escalation is ordered and deliberate:
+| Pass | Result on device |
+| --- | --- |
+| `UIToolbar`, 8 items | Leading and trailing items clipped off the screen edges |
+| Stack, fixed 44pt frame | Glyphs sheared along the bottom by the corner radius — the frame sat inside the home-indicator strip |
+| Stack, self-sizing via `intrinsicContentSize` | Vertically correct, but 17pt glyphs in 46pt slots read as shrunken |
+| Stack, 22pt symbol configuration | Worse again |
 
-1. **Drop the dismiss glyph to get to seven.** Tapping outside the row blurs
-   too, so it is the least essential of the eight.
-2. **Make the stack scroll horizontally.** Deferred, not rejected — it is the
-   only option that survives a list that grows, and Stage 3 (the Crepe body)
-   would grow it. But 6b pushes the same seven commands, so nothing varies the
-   count yet, and a swipe hides commands behind a gesture nobody is told about.
+Reverted to `UIToolbar` with no frame, no `sizeToFit`, no autoresizing mask, no
+symbol configuration and no intrinsic content size — it already handles every
+one of those, the way the rest of iOS does.
+
+That leaves the real constraint, which was never the container. iOS 26 draws a
+Glass background behind each bar button, claiming ~64pt: seven want ~450pt in a
+402pt bar, the flexible spaces collapse, and the outer two run into the corner
+radius. Measured at both eight items and seven. `hidesSharedBackground`
+(iOS 26.0, guarded — the deployment target is 17.0) drops it, giving the compact
+glyph row that keyboard accessory bars have had for years and that pre-26
+renders anyway.
+
+So the eighth item went and the chrome went, in that order, and both were the
+right thing to lose. The dismiss glyph was the correct eighth to drop: tapping
+outside the row blurs the title too, so it was the only command with a second
+route. And no remaining command is worth less than a background.
+
+**If seven still crowds a smaller phone**, the next move is the one deferred
+earlier: make the row scroll horizontally. Against it — it hides commands behind
+a gesture nobody is told about, on the app's only command surface — but it is
+the only option that survives Stage 3 adding more.
 
 **The word-count footer loses the fight and yields.** `.editor-footer` sits
 exactly where the bar lands, and `UIInputView`'s translucent keyboard material

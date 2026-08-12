@@ -3,27 +3,6 @@ import WebKit
 #if canImport(UIKit)
 import UIKit
 
-/// The accessory bar's container, and the reason it is a subclass at all.
-///
-/// An accessory view docked at the bottom of the screen — which is what happens
-/// with a hardware keyboard attached, since there is no keyboard beneath it —
-/// sits over the home indicator's safe strip. A fixed 44pt frame therefore puts
-/// its content *inside* that strip, where the screen's bottom curve clips it:
-/// the first device screenshot showed the outer glyphs sheared off along the
-/// bottom edge.
-///
-/// Pinning the content to `safeAreaLayoutGuide` alone does not fix it — that
-/// only squeezes 44pt of buttons into the ~10pt left over. The view has to grow
-/// instead, so it declares 44pt of *content* height and lets UIKit add the
-/// inset. `allowsSelfSizing` is what makes UIKit consult `intrinsicContentSize`
-/// for an input view; without it the frame height wins and the declaration is
-/// ignored.
-private final class OutlineBarView: UIInputView {
-    override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: 44)
-    }
-}
-
 /// The `WKWebView` the app actually runs in, and the one place a native
 /// edit-menu decision is allowed to live.
 ///
@@ -119,7 +98,14 @@ final class OlWebView: WKWebView {
         let label: String
     }
 
-    /// The seven commands plus Done, in thumb order rather than desktop order.
+    /// Seven commands, in thumb order rather than desktop order.
+    ///
+    /// There was an eighth — a `keyboard.chevron.compact.down` glyph that
+    /// resigned first responder. It was dropped to get the row down to a width
+    /// that fits a portrait phone without crowding the screen's corner radius,
+    /// and it is the right one to lose: tapping outside the row blurs the title
+    /// too, so dismissing the keyboard is the only command here that already
+    /// had a second route.
     ///
     /// Delete is here for a reason worth writing down: it is the only command
     /// surface this app has on a phone. The long-press context menu that would
@@ -153,103 +139,74 @@ final class OlWebView: WKWebView {
     /// fix is not to add catalogs here: Stage 6b pushes the item list over the
     /// bridge the way `setFormatMenu` already pushes verb titles, and the labels
     /// arrive already translated by the side that owns the translations.
-    private lazy var outlineBar: UIView = {
-        // **Not a `UIToolbar`, and that was measured rather than assumed.** Two
-        // simulator runs clipped the leading button and the trailing one off
-        // the screen edges: eight items with iOS 26's circular bar-button
-        // chrome want roughly 450pt, a 402pt portrait phone has 402, and
-        // `UIToolbar` overflows in that situation instead of compressing.
-        // `sizeToFit()` made it worse by sizing to intrinsic content width, and
-        // `.flexibleWidth` could not help because the constraint was never the
-        // bar's width — it was the content's.
-        //
-        // A stack with `.fillEqually` inverts that: the buttons get whatever
-        // width there is, eight of them or three, portrait or landscape, and
-        // nothing can overflow by construction. `UIInputView` with the
-        // `.keyboard` style is what makes it match the keyboard's material
-        // instead of sitting on it as a plain grey slab.
-        let bar = OutlineBarView(
-            frame: CGRect(x: 0, y: 0, width: bounds.width > 0 ? bounds.width : 320, height: 44),
-            inputViewStyle: .keyboard
-        )
-        bar.autoresizingMask = .flexibleWidth
-        bar.allowsSelfSizing = true
-
-        // Without a configuration, `UIImage(systemName:)` renders at the 17pt
-        // body text size, which is what a symbol inside a *label* wants and far
-        // too small for a 46pt tap target — on device the glyphs read as
-        // shrunken rather than as buttons. 22pt is the size UIKit's own bar
-        // items use, and it is a size, not a scale: `.large` would key off the
-        // button's font and drift with Dynamic Type in a strip whose height is
-        // fixed at 44pt.
-        let glyph = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
-
-        var buttons: [UIButton] = Self.barItems.map { item in
-            let button = UIButton(type: .system)
-            button.setImage(UIImage(systemName: item.symbol, withConfiguration: glyph), for: .normal)
-            button.accessibilityLabel = item.label
-            button.addAction(
-                UIAction { [weak self] _ in self?.onOutlineCommand?(item.command) },
-                for: .touchUpInside
+    /// Built once and reused. UIKit reads `inputAccessoryView` far more often
+    /// than the keyboard appears — the same budget argument as `buildMenu`, and
+    /// here it is worse, because returning a *different* view instance from
+    /// successive reads makes UIKit tear down and re-present the bar.
+    ///
+    /// **A `UIToolbar`, after a detour that was not worth taking.** Eight items
+    /// overflowed a 402pt portrait phone, so this was briefly a `UIStackView`
+    /// on `.fillEqually` inside a `UIInputView`. That fixed the overflow and
+    /// lost everything else the platform control was providing: correct
+    /// safe-area growth over the home indicator, iOS 26's button chrome, and
+    /// glyph sizing. Each got hand-rebuilt, and each rebuild looked worse on a
+    /// device than the toolbar had. The actual problem was never the container
+    /// — it was asking eight items to fit where seven do.
+    ///
+    /// So: the platform control, within its constraints. No frame, no
+    /// `sizeToFit()`, no autoresizing mask, no symbol configuration, no
+    /// intrinsic content size. `UIToolbar` as an accessory view already handles
+    /// every one of those, and it handles them the way the rest of iOS does.
+    ///
+    /// **English-only, and Stage 6b is what fixes that.** The shell has no
+    /// localization at all (ios/README.md) while the web app runs lingui with
+    /// real catalogs. The fix is not to add catalogs here: Stage 6b pushes the
+    /// item list over the bridge the way `setFormatMenu` already pushes verb
+    /// titles, and the labels arrive already translated by the side that owns
+    /// the translations. Only `accessibilityLabel` is set here, so that is the
+    /// only string to move.
+    private lazy var outlineBar: UIToolbar = {
+        let bar = UIToolbar()
+        // A flexible space between every pair *and* at both ends. Interleaving
+        // alone distributes the glyphs but pins the first and last hard against
+        // the bar's edges, which on iOS 26 means their circular backgrounds run
+        // off the screen and into the corner radius. With end spaces every gap
+        // is equal, so the outer margins match the inner ones and the row sits
+        // inside the curve at seven items.
+        var items: [UIBarButtonItem] = [UIBarButtonItem(systemItem: .flexibleSpace)]
+        for item in Self.barItems {
+            let button = UIBarButtonItem(
+                image: UIImage(systemName: item.symbol),
+                primaryAction: UIAction { [weak self] _ in
+                    self?.onOutlineCommand?(item.command)
+                }
             )
-            return button
+            button.accessibilityLabel = item.label
+            // iOS 26 draws a Glass background behind every bar button. It looks
+            // right in a navigation bar with two or three items and does not
+            // fit here: each one claims ~64pt, so seven want ~450pt in a 402pt
+            // portrait bar, the flexible spaces collapse to nothing, and the
+            // outer two run off the screen into the corner radius. Measured on
+            // the simulator at both eight items and seven.
+            //
+            // Hiding it gives the compact glyph row that keyboard accessory
+            // bars have had since long before iOS 26, which is the familiar
+            // shape for this position anyway. The alternative was cutting a
+            // sixth command to buy the chrome, and no command here is worth
+            // less than the background behind it (§13.5).
+            // Guarded because the deployment target is 17.0
+            // (IPHONEOS_DEPLOYMENT_TARGET, ios/Ol.xcodeproj/project.pbxproj:147
+            // Debug and :168 Release). The guard is not a formality either:
+            // before 26 there is no Glass background to hide, and the compact
+            // row this produces is what those versions render already.
+            if #available(iOS 26.0, *) {
+                button.hidesSharedBackground = true
+            }
+            items.append(button)
+            items.append(UIBarButtonItem(systemItem: .flexibleSpace))
         }
-
-        // A glyph rather than a "Done" title, for two reasons that point the
-        // same way: it costs the same width as every other button under
-        // `.fillEqually`, and a title would be one more English string in a
-        // shell with no catalogs. `keyboard.chevron.compact.down` is the
-        // system's own dismiss glyph, so it needs neither translation nor
-        // explanation.
-        let done = UIButton(type: .system)
-        done.setImage(
-            UIImage(systemName: "keyboard.chevron.compact.down", withConfiguration: glyph),
-            for: .normal
-        )
-        done.accessibilityLabel = "Done"
-        done.addAction(
-            UIAction { [weak self] _ in
-                // Not a command: nothing in the web app models "stop editing"
-                // as a keystroke it can receive, because on desktop that is
-                // Escape and Escape reaches ProseMirror directly. Resigning is
-                // the whole action — the web side sees a blur, exits insert
-                // mode through the path it already has, and this bar goes with
-                // the keyboard.
-                self?.resignFirstResponder()
-            },
-            for: .touchUpInside
-        )
-        buttons.append(done)
-
-        let stack = UIStackView(arrangedSubviews: buttons)
-        stack.axis = .horizontal
-        stack.distribution = .fillEqually
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        bar.addSubview(stack)
-        // Pinned to the safe area horizontally so the outer buttons stay clear
-        // of the home indicator's inset in landscape, and to the bar's own
-        // edges vertically because the bar *is* the safe strip.
-        //
-        // The extra inset is for the screen's rounded corners. It only matters
-        // when the bar is the bottom-most thing on screen — with a software
-        // keyboard up the keyboard is below it and the curve is nowhere near —
-        // but that case is real: attach a hardware keyboard and the bar docks
-        // at the bottom edge, which is exactly how the simulator run that
-        // produced this code was configured. At 8 buttons on a 402pt portrait
-        // phone this leaves ~46pt each, still above the 44pt minimum tap
-        // target. If a device drive says it reads as crowded rather than
-        // merely tight, the next moves in order are: drop the dismiss glyph
-        // (tapping outside the row blurs too, so it is the least essential of
-        // the eight), then make the stack scroll horizontally — deferred, since
-        // Stage 6b pushes the same seven commands and nothing yet varies the
-        // count (§13.5).
-        let cornerInset: CGFloat = 12
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.leadingAnchor, constant: cornerInset),
-            stack.trailingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.trailingAnchor, constant: -cornerInset),
-            stack.topAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.bottomAnchor),
-        ])
+        bar.items = items
+        bar.sizeToFit()
         return bar
     }()
 
