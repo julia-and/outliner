@@ -3,6 +3,27 @@ import WebKit
 #if canImport(UIKit)
 import UIKit
 
+/// The accessory bar's container, and the reason it is a subclass at all.
+///
+/// An accessory view docked at the bottom of the screen — which is what happens
+/// with a hardware keyboard attached, since there is no keyboard beneath it —
+/// sits over the home indicator's safe strip. A fixed 44pt frame therefore puts
+/// its content *inside* that strip, where the screen's bottom curve clips it:
+/// the first device screenshot showed the outer glyphs sheared off along the
+/// bottom edge.
+///
+/// Pinning the content to `safeAreaLayoutGuide` alone does not fix it — that
+/// only squeezes 44pt of buttons into the ~10pt left over. The view has to grow
+/// instead, so it declares 44pt of *content* height and lets UIKit add the
+/// inset. `allowsSelfSizing` is what makes UIKit consult `intrinsicContentSize`
+/// for an input view; without it the frame height wins and the declaration is
+/// ignored.
+private final class OutlineBarView: UIInputView {
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: 44)
+    }
+}
+
 /// The `WKWebView` the app actually runs in, and the one place a native
 /// edit-menu decision is allowed to live.
 ///
@@ -147,11 +168,12 @@ final class OlWebView: WKWebView {
         // nothing can overflow by construction. `UIInputView` with the
         // `.keyboard` style is what makes it match the keyboard's material
         // instead of sitting on it as a plain grey slab.
-        let bar = UIInputView(
+        let bar = OutlineBarView(
             frame: CGRect(x: 0, y: 0, width: bounds.width > 0 ? bounds.width : 320, height: 44),
             inputViewStyle: .keyboard
         )
         bar.autoresizingMask = .flexibleWidth
+        bar.allowsSelfSizing = true
 
         var buttons: [UIButton] = Self.barItems.map { item in
             let button = UIButton(type: .system)
@@ -213,8 +235,8 @@ final class OlWebView: WKWebView {
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.leadingAnchor, constant: cornerInset),
             stack.trailingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.trailingAnchor, constant: -cornerInset),
-            stack.topAnchor.constraint(equalTo: bar.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+            stack.topAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.bottomAnchor),
         ])
         return bar
     }()

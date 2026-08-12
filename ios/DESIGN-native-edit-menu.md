@@ -835,6 +835,18 @@ a 12pt horizontal inset on top of the safe area, which leaves ~46pt per button
 at eight buttons on a 402pt portrait phone — still above the 44pt tap-target
 minimum.
 
+**The clipping was mostly vertical, not horizontal, and the first fix missed
+it.** A device screenshot showed the outer glyphs sheared along the bottom edge:
+an accessory view docked at the bottom sits over the home indicator's safe
+strip, and a fixed 44pt frame puts its content *inside* that strip. Pinning
+content to `safeAreaLayoutGuide` alone does not help — that squeezes 44pt of
+buttons into the ~10pt left over. The view has to grow: `OutlineBarView`
+declares 44pt of *content* height via `intrinsicContentSize` and sets
+`allowsSelfSizing`, which is what makes UIKit consult that declaration for an
+input view and add the inset on top. With the content raised clear of the
+bottom, the corner curve stops being a serious threat to the outer buttons
+too — the tightest part of the radius is below them now.
+
 If a device drive says that reads as crowded rather than merely tight, the
 escalation is ordered and deliberate:
 
