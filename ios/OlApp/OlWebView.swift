@@ -74,6 +74,172 @@ final class OlWebView: WKWebView {
     /// the JS call and its error handling all belong to `WebShell`.
     var onFormat: ((String) -> Void)?
 
+    /// Called with the tapped bar button's command id, e.g. `"node.indent"`.
+    /// `WebShell` wires it to `send("outline-command", ["command": id])`.
+    ///
+    /// Separate from `onFormat` because the two surfaces answer different
+    /// questions and fail differently: a format verb acts on a *selection* and
+    /// arrives while the callout is already dismissing, whereas these act on the
+    /// *active row* and leave the keyboard — and this bar — on screen. Nothing
+    /// here gets one shot.
+    var onOutlineCommand: ((String) -> Void)?
+
+    // MARK: - Keyboard accessory bar (Stage 6a)
+
+    /// One row of the bar. Stage 6a hardcodes the list; Stage 6b replaces it
+    /// with a pushed one so the labels can come from lingui instead of from
+    /// here — see the localization note on `outlineBar`.
+    private struct BarItem {
+        let command: String
+        let symbol: String
+        /// VoiceOver only. The bar is icons, so this is the *only* text a
+        /// screen reader has; it is not decoration and does not get dropped
+        /// when Stage 6b takes the titles over the wire.
+        let label: String
+    }
+
+    /// The seven commands plus Done, in thumb order rather than desktop order.
+    ///
+    /// Delete is here for a reason worth writing down: it is the only command
+    /// surface this app has on a phone. The long-press context menu that would
+    /// normally carry destructive and clipboard actions was considered and
+    /// declined (ios/DESIGN-native-edit-menu.md §13.2), so a row omitted from
+    /// this array is a row with no route at all — not a row that is merely
+    /// slower to reach.
+    ///
+    /// Undo and redo are deliberately absent. §10.9 records that WebKit's own
+    /// undo may bypass `Y.UndoManager` on a title, and nobody has looked yet;
+    /// a button here would be a second route into a known-unexamined bug that
+    /// loses text rather than marks.
+    private static let barItems: [BarItem] = [
+        BarItem(command: "node.outdent",     symbol: "decrease.indent",       label: "Outdent"),
+        BarItem(command: "node.indent",      symbol: "increase.indent",       label: "Indent"),
+        BarItem(command: "node.move-up",     symbol: "arrow.up",              label: "Move up"),
+        BarItem(command: "node.move-down",   symbol: "arrow.down",            label: "Move down"),
+        BarItem(command: "node.add-sibling", symbol: "plus",                  label: "Add sibling"),
+        BarItem(command: "node.add-child",   symbol: "arrow.turn.down.right", label: "Add child"),
+        BarItem(command: "node.delete",      symbol: "trash",                 label: "Delete"),
+    ]
+
+    /// Built once and reused. UIKit reads `inputAccessoryView` far more often
+    /// than the keyboard appears — the same budget argument as `buildMenu`, and
+    /// here it is worse, because returning a *different* view instance from
+    /// successive reads makes UIKit tear down and re-present the bar.
+    ///
+    /// **English-only, and Stage 6b is what fixes that.** The shell has no
+    /// localization at all (ios/README.md) while the web app runs lingui with
+    /// real catalogs, so every string below is wrong for a Norwegian user. The
+    /// fix is not to add catalogs here: Stage 6b pushes the item list over the
+    /// bridge the way `setFormatMenu` already pushes verb titles, and the labels
+    /// arrive already translated by the side that owns the translations.
+    private lazy var outlineBar: UIView = {
+        // **Not a `UIToolbar`, and that was measured rather than assumed.** Two
+        // simulator runs clipped the leading button and the trailing one off
+        // the screen edges: eight items with iOS 26's circular bar-button
+        // chrome want roughly 450pt, a 402pt portrait phone has 402, and
+        // `UIToolbar` overflows in that situation instead of compressing.
+        // `sizeToFit()` made it worse by sizing to intrinsic content width, and
+        // `.flexibleWidth` could not help because the constraint was never the
+        // bar's width — it was the content's.
+        //
+        // A stack with `.fillEqually` inverts that: the buttons get whatever
+        // width there is, eight of them or three, portrait or landscape, and
+        // nothing can overflow by construction. `UIInputView` with the
+        // `.keyboard` style is what makes it match the keyboard's material
+        // instead of sitting on it as a plain grey slab.
+        let bar = UIInputView(
+            frame: CGRect(x: 0, y: 0, width: bounds.width > 0 ? bounds.width : 320, height: 44),
+            inputViewStyle: .keyboard
+        )
+        bar.autoresizingMask = .flexibleWidth
+
+        var buttons: [UIButton] = Self.barItems.map { item in
+            let button = UIButton(type: .system)
+            button.setImage(UIImage(systemName: item.symbol), for: .normal)
+            button.accessibilityLabel = item.label
+            button.addAction(
+                UIAction { [weak self] _ in self?.onOutlineCommand?(item.command) },
+                for: .touchUpInside
+            )
+            return button
+        }
+
+        // A glyph rather than a "Done" title, for two reasons that point the
+        // same way: it costs the same width as every other button under
+        // `.fillEqually`, and a title would be one more English string in a
+        // shell with no catalogs. `keyboard.chevron.compact.down` is the
+        // system's own dismiss glyph, so it needs neither translation nor
+        // explanation.
+        let done = UIButton(type: .system)
+        done.setImage(UIImage(systemName: "keyboard.chevron.compact.down"), for: .normal)
+        done.accessibilityLabel = "Done"
+        done.addAction(
+            UIAction { [weak self] _ in
+                // Not a command: nothing in the web app models "stop editing"
+                // as a keystroke it can receive, because on desktop that is
+                // Escape and Escape reaches ProseMirror directly. Resigning is
+                // the whole action — the web side sees a blur, exits insert
+                // mode through the path it already has, and this bar goes with
+                // the keyboard.
+                self?.resignFirstResponder()
+            },
+            for: .touchUpInside
+        )
+        buttons.append(done)
+
+        let stack = UIStackView(arrangedSubviews: buttons)
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(stack)
+        // Pinned to the safe area horizontally so the outer buttons stay clear
+        // of the home indicator's inset in landscape, and to the bar's own
+        // edges vertically because the bar *is* the safe strip.
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: bar.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+        ])
+        return bar
+    }()
+
+    /// The seam, and the reason this works at all.
+    ///
+    /// The first responder while web content is focused is `WKContentView`, a
+    /// private class this app cannot touch — but it does not answer this
+    /// question itself. It forwards:
+    ///
+    /// ```objc
+    /// // WKContentViewInteraction.mm:4340
+    /// - (UIView *)inputAccessoryView { return [_webView inputAccessoryView]; }
+    /// // WKWebView.mm:4369 — the default, which asks back for WebKit's own bar
+    /// - (UIView *)inputAccessoryView { return [_contentView inputAccessoryViewForWebView]; }
+    /// ```
+    ///
+    /// So an override here intercepts the first hop, and `super` still reaches
+    /// WebKit's default form bar. `inputAccessoryView` is declared on
+    /// `UIResponder` and is public, so this is an ordinary override — no
+    /// swizzling, no private symbols, and no dependency on `WKContentView`
+    /// beyond the forwarding itself. The `ForWebView` suffix is WebKit's own
+    /// convention for a subclass hook, which is the strongest available signal
+    /// that this is intended rather than tolerated.
+    ///
+    /// **Stage 6a returns the bar unconditionally, which is wrong and known to
+    /// be wrong.** It will appear over the outline filter field and the command
+    /// palette input too, where none of its commands mean anything. The gate is
+    /// Stage 6b's `setOutlineBar { active }` push — the same shape as
+    /// `setFormatMenu`, and gated the same way, because only the web app knows
+    /// whether the thing with focus is an outline row. Returning `nil` when
+    /// inactive is a one-line change once that payload exists. What 6a is for is
+    /// the question no source reading can answer: whether WebKit asks for an
+    /// accessory view at all when the focused element is a plain
+    /// `contenteditable` rather than a form control (§13.4, G6a).
+    ///
+    /// Anything that changes what this returns must call `reloadInputViews()`;
+    /// UIKit caches the answer for as long as the responder stays first.
+    override var inputAccessoryView: UIView? { outlineBar }
+
     override func buildMenu(with builder: UIMenuBuilder) {
         // `super` first — but not for the reason §5.3 gives. The spike logged
         // `com.apple.menu.format` already present in the builder *before* this
@@ -240,7 +406,8 @@ enum PlatformWebView {
     static func connect(
         _ webView: WKWebView,
         bridge: NativeBridge,
-        onFormat: @escaping (String) -> Void
+        onFormat: @escaping (String) -> Void,
+        onOutlineCommand: @escaping (String) -> Void
     ) {
         guard let view = webView as? OlWebView else {
             // Unreachable through `make` above, which is the only producer —
@@ -258,6 +425,7 @@ enum PlatformWebView {
         }
         view.bridge = bridge
         view.onFormat = onFormat
+        view.onOutlineCommand = onOutlineCommand
     }
 }
 #else
@@ -284,7 +452,8 @@ enum PlatformWebView {
     static func connect(
         _ webView: WKWebView,
         bridge: NativeBridge,
-        onFormat: @escaping (String) -> Void
+        onFormat: @escaping (String) -> Void,
+        onOutlineCommand: @escaping (String) -> Void
     ) {}
 }
 #endif

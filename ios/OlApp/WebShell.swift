@@ -34,9 +34,21 @@ final class WebShell: ObservableObject {
         // has always had. `self` is capturable here and not one statement
         // earlier — `webView` is the last stored property assigned, so the
         // initializer is only now finished.
-        PlatformWebView.connect(webView, bridge: bridge) { [weak self] key in
-            self?.send("format", ["key": key])
-        }
+        PlatformWebView.connect(
+            webView,
+            bridge: bridge,
+            onFormat: { [weak self] key in
+                self?.send("format", ["key": key])
+            },
+            // Stage 6a: the web app has no `outline-command` case yet, so these
+            // land in `onNativeCommand`'s switch and fall through. Deliberate —
+            // it makes the bar testable on device before any web change, and an
+            // unhandled command type is exactly as harmless in this direction as
+            // the README's dev-server skew makes it in the other.
+            onOutlineCommand: { [weak self] command in
+                self?.send("outline-command", ["command": command])
+            }
+        )
         // Half of the overscroll fix; the other half is `html[data-native]` in
         // src/styles.css, which stops the document overflowing at all. Both are
         // needed: WebKit gives the document scroller a bounce even when nothing

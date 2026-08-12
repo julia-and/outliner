@@ -796,10 +796,32 @@ changes while the keyboard is up.
 
 ### 13.4 Staging and gates
 
-- **6a** — the override returning a static, wired-up `UIToolbar`. Proves the
-  seam on device before any contract work. **G6a:** the bar appears when a title
-  takes focus, disappears when it loses focus, sits above the keyboard, and
-  survives rotation.
+- **6a** — the override returning a static, wired-up bar. Proves the seam
+  before any contract work. **Built and measured on the iOS 26.5 simulator:**
+
+  | Gate | Result |
+  | --- | --- |
+  | G6a.1 — does WebKit ask for an accessory view over a plain `contenteditable`? | **PASS**, and this was the whole point of staging 6a. No amount of source reading answers it: the forwarding at `WKContentViewInteraction.mm:4340` proves the override is *consulted*, not that WebKit *requests* a bar for a non-form element. It does. |
+  | G6a.2 — does it appear with a hardware keyboard and no software keyboard? | **PASS.** Docked at the bottom of the screen. This is the case the design predicted would work and is now measured. |
+  | G6a.3 — do all eight buttons fit in portrait? | **PASS after a fix.** See below. |
+  | G6a.4 — rotation, and disappearing on blur | **UNTESTED.** Left to the device drive. |
+
+  **`UIToolbar` was the wrong container, measured twice.** Eight items with
+  iOS 26's circular bar-button chrome want roughly 450pt; a 402pt portrait phone
+  clips the leading button and the trailing one off the screen edges, and
+  `UIToolbar` overflows rather than compressing. `sizeToFit()` made it worse by
+  sizing to intrinsic content width, and `.flexibleWidth` could not help because
+  the binding constraint was the content's width, not the bar's. Replaced with a
+  `UIStackView` on `.fillEqually` inside a `UIInputView(.keyboard)`, which cannot
+  overflow by construction at any item count or orientation. Verified: all eight
+  render evenly spaced with nothing clipped.
+
+  **Known cosmetic issue, unresolved.** With a hardware keyboard attached there
+  is no keyboard behind the bar, and `UIInputView`'s translucent keyboard
+  material composites over the page — the web app's status row reads through it.
+  Harmless with a software keyboard up, which is the phone case. Fix if the
+  device drive finds it ugly: an opaque background, or have the web viewport
+  account for the bar's height.
 - **6b** — the bridge, the seven commands, the enabled state.
   **G6b:** each command does on device what its desktop binding does; indent at
   depth 0 declines rather than corrupting; delete removes the right row; Done
